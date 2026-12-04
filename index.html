@@ -46,6 +46,8 @@
     </div>
     <nav class="nav">
       <button class="nav-item active" data-view="billing"><span class="ic">&#128196;</span><span class="nav-label">Create Bill</span></button>
+      <button class="nav-item" data-view="incomplete"><span class="ic">&#9203;</span><span class="nav-label">Incomplete Bills <span id="incompleteNavBadge" class="nav-count-badge" style="display:none;">0</span></span></button>
+      <button class="nav-item" data-view="cancelled"><span class="ic">&#128683;</span><span class="nav-label">Cancelled Bills <span id="cancelledNavBadge" class="nav-count-badge" style="display:none;">0</span></span></button>
       <button class="nav-item" data-view="inventory"><span class="ic">&#128230;</span><span class="nav-label">Inventory</span></button>
       <button class="nav-item" data-view="reports"><span class="ic">&#128203;</span><span class="nav-label">Reports</span></button>
       <button class="nav-item" data-view="dashboard"><span class="ic">&#128202;</span><span class="nav-label">Dashboard</span></button>
@@ -165,11 +167,29 @@
                 <textarea id="f_deliveryAddress" rows="2" placeholder="Leave blank if same as address"></textarea>
               </div>
               <div class="field span-2">
+                <label>Description <span class="opt">(optional)</span></label>
+                <textarea id="f_description" rows="2" placeholder="Order notes, grinding specs, delivery instructions, etc."></textarea>
+              </div>
+              <div class="field span-2">
                 <label>Payment Method</label>
                 <select id="f_paymentMethod">
                   <option value="Cash">Cash in Hand</option>
                   <option value="Bank">Bank Transaction</option>
                 </select>
+              </div>
+              <div class="field span-2">
+                <label>Bill Payment Type</label>
+                <select id="f_billMode">
+                  <option value="FULL" selected>Full Payment (Completed)</option>
+                  <option value="ADVANCE">Advance Received (Incomplete)</option>
+                </select>
+                <span class="field-hint">Choose Advance when only part of the amount is collected now. The bill will sit in Incomplete Bills until the balance is closed.</span>
+              </div>
+              <div class="field span-2" id="f_advanceWrap" style="display:none;">
+                <label>Advance Amount Received (&#8377;) <span style="color:var(--danger)">*</span></label>
+                <input id="f_advanceAmount" type="number" min="0" step="0.01" placeholder="e.g. 1500">
+                <div class="field-hint" id="f_pendingHint">Yet to Receive (Pending Balance): &#8377;0.00</div>
+                <div class="field-error" id="f_advanceError">Enter an advance greater than 0 and less than the Grand Total.</div>
               </div>
               <div class="field" id="billTaxToggleField" style="display:none;">
                 <label>Apply Tax to This Bill?</label>
@@ -269,6 +289,62 @@
                form (which resets for the next bill a moment after saving). -->
           <div class="bill-paper" id="printSnapshot" aria-hidden="true"></div>
         </div>
+      </div>
+    </section>
+
+    <!-- ===================== INCOMPLETE BILLS VIEW ===================== -->
+    <section id="view-incomplete" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Incomplete Bills</h2>
+          <p>Bills with advance payment received, awaiting final balance &amp; closure.</p>
+        </div>
+        <button id="refreshIncompleteBtn" class="btn btn-outline btn-sm">&#128260; Refresh</button>
+      </div>
+
+      <div id="incompleteListWrap">
+        <div class="panel">
+          <div class="lookup-search" style="margin-bottom:12px;">
+            <input id="incompleteSearchInput" type="text" autocomplete="off" placeholder="Filter by Phone, Customer Name, Bill ID, or Description...">
+          </div>
+          <div id="incompleteList"></div>
+          <div id="incompleteEmptyHint" class="field-hint" style="display:none; margin-top:10px;">No incomplete bills right now.</div>
+        </div>
+      </div>
+
+      <div id="incompleteDetailPanel" style="display:none;">
+        <div style="margin-bottom:12px;">
+          <button type="button" id="incompleteBackBtn" class="btn btn-outline btn-sm">&#8592; Close / Back to Incomplete Bills</button>
+        </div>
+        <div id="incompleteDetailBody"></div>
+      </div>
+    </section>
+
+    <!-- ===================== CANCELLED BILLS VIEW ===================== -->
+    <section id="view-cancelled" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Cancelled Bills</h2>
+          <p>Advance bills that were cancelled or rejected before final payment. Use this list to spot repeat patterns.</p>
+        </div>
+        <button id="refreshCancelledBtn" class="btn btn-outline btn-sm">&#128260; Refresh</button>
+      </div>
+
+      <div id="cancelledListWrap">
+        <div class="panel">
+          <div class="lookup-search" style="margin-bottom:12px;">
+            <input id="cancelledSearchInput" type="text" autocomplete="off" placeholder="Filter by Phone, Customer Name, Bill ID, or Reason...">
+          </div>
+          <div id="cancelledList"></div>
+          <div id="cancelledEmptyHint" class="field-hint" style="display:none; margin-top:10px;">No cancelled bills yet.</div>
+        </div>
+      </div>
+
+      <div id="cancelledDetailPanel" style="display:none;">
+        <div style="margin-bottom:12px;">
+          <button type="button" id="cancelledBackBtn" class="btn btn-outline btn-sm">&#8592; Back to Cancelled Bills</button>
+        </div>
+        <div id="cancelledDetailBody"></div>
       </div>
     </section>
 
@@ -548,12 +624,12 @@
       <div class="view-header">
         <div>
           <h2>Find / Edit Bill</h2>
-          <p>Search by Bill ID, or enter a phone number to see every bill on that number. Every change needs a reason and is recorded.</p>
+          <p>Search completed bills by <b>Bill ID</b>, <b>Phone Number</b>, <b>Customer Name</b>, <b>Company Name</b>, or <b>Description</b> keywords. Incomplete bills appear here only after closure.</p>
         </div>
       </div>
 
       <div class="lookup-search">
-        <input id="lookupBillId" type="text" autocomplete="off" placeholder="Bill ID (e.g. 12) or phone number" aria-label="Bill ID or phone number">
+        <input id="lookupBillId" type="text" autocomplete="off" placeholder="Bill ID, 10-digit Phone, Customer Name, or Description..." aria-label="Search completed bills">
         <button id="lookupBtn" class="btn btn-primary">Search</button>
       </div>
 
@@ -788,7 +864,7 @@
           <p class="field-hint" style="margin:0 0 12px;">Each biller logs in with their <b>Biller ID</b> (e.g. B001) and their own password. Switch on only what each person needs.</p>
           <div class="table-scroll">
             <table class="biller-table">
-              <thead><tr><th>ID</th><th>Name</th><th>Active</th><th>Tax</th><th>Bank</th><th>Discount</th><th>Dashboard</th><th>Find/Edit</th><th>Stock View</th><th>Stock Edit</th><th>Report DL</th><th>Letterpad</th><th>Actions</th></tr></thead>
+              <thead><tr><th>ID</th><th>Name</th><th>Active</th><th>Tax</th><th>Bank</th><th>Discount</th><th>Dashboard</th><th>Find/Edit</th><th>Stock View</th><th>Stock Edit</th><th>Report DL</th><th>Letterpad</th><th>Incomplete</th><th>Actions</th></tr></thead>
               <tbody id="billerTableBody"></tbody>
             </table>
           </div>

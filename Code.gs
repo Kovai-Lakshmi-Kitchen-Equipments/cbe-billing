@@ -73,9 +73,9 @@ const SHEET = {
 // DEPLOYMENT actually picked up your latest code (saving the file alone does
 // NOT update the live /exec URL - Deploy > Manage deployments > pencil >
 // Version: New version > Deploy).
-const BACKEND_BUILD = 'KLG-2026-10-22-01';
+const BACKEND_BUILD = 'KLG-2026-12-04-01';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 // ---------------------------------------------------------------------------
 // 0a. SHEET LAYOUTS - one place for every tab's header row.
@@ -86,7 +86,8 @@ const BILLERS_HEADERS = [
   'BillerID', 'Name', 'PasswordHash', 'Active', 'CreatedAt',
   'CanAccessTax', 'CanAccessBank', 'CanAccessFindEdit',
   'CanAccessStockView', 'CanAccessStockEdit', 'CanAccessReportDownload',
-  'CanAccessDiscount', 'CanAccessDashboard', 'CanAccessLetterpad'
+  'CanAccessDiscount', 'CanAccessDashboard', 'CanAccessLetterpad',
+  'CanAccessIncompleteBills'
 ];
 const CUSTOMERS_HEADERS = ['CustomerID', 'Customer Name', 'Phone', 'Email', 'Address', 'DeliveryAddress', 'CreatedAt', 'CompanyName', 'CustomerGSTIN'];
 const PRODUCTS_HEADERS = ['ProductID', 'ProductName', 'DefaultPrice', 'Active', 'CreatedAt', 'Stock', 'LowStockThreshold', 'HSN'];
@@ -94,7 +95,10 @@ const BILLS_HEADERS = [
   'BillID', 'Date', 'CustomerID', 'CustomerName', 'Phone', 'Email', 'Address', 'DeliveryAddress',
   'PaymentMethod', 'TotalQty', 'TotalAmount', 'PaymentStatus', 'BillerID', 'BillerName',
   'Spare1', 'Spare2', 'CreatedAt', 'UpdatedAt', 'UpdatedBy', 'VersionNote',
-  'ShowTaxOverride', 'ShowBankOverride', 'DiscountPercent', 'CompanyName', 'CustomerGSTIN'
+  'ShowTaxOverride', 'ShowBankOverride', 'DiscountPercent', 'CompanyName', 'CustomerGSTIN',
+  // Advance / Incomplete bill lifecycle (indices 25..34)
+  'Description', 'AdvanceAmount', 'PendingAmount', 'AdvanceReceivedAt', 'AdvanceReceivedBy',
+  'ClosureAmount', 'ClosedAt', 'ClosedBy', 'ClosurePaymentMethod', 'ActionHistory'
 ];
 const BILL_ITEMS_HEADERS = ['BillID', 'ProductName', 'UnitPrice', 'Qty', 'LineTotal', 'DiscountPercent', 'HSN'];
 const CUSTOM_CHARTS_HEADERS = ['ChartID', 'Name', 'Type', 'DataSource', 'Dimension', 'Metric', 'MetricField', 'TopN', 'SortDir', 'SortOrder', 'CreatedAt', 'Color'];
@@ -237,8 +241,38 @@ function migrateSchema_() {
   defaults.forEach(pair => { if (LATE_SETTING_KEYS_.indexOf(pair[0]) !== -1 && keys.indexOf(pair[0]) === -1) toAdd.push(pair); });
   THEME_SETTING_DEFAULTS.forEach(pair => { if (keys.indexOf(pair[0]) === -1) toAdd.push(pair); });
   if (toAdd.length) settingsSh.getRange(settingsSh.getLastRow() + 1, 1, toAdd.length, 2).setValues(toAdd.map(r => [r[0], cellSafe_(r[1])]));
+
+  // v2: append advance/incomplete columns to Bills header (never rewrite existing cells).
+  const billsSh = ssRef.getSheetByName(SHEET.BILLS);
+  if (billsSh) {
+    const lastCol = billsSh.getLastColumn();
+    if (lastCol < BILLS_HEADERS.length) {
+      const missing = BILLS_HEADERS.slice(lastCol);
+      billsSh.getRange(1, lastCol + 1, 1, missing.length).setValues([missing])
+        .setFontWeight('bold').setBackground(SHEET_HEADER_BG).setFontColor('#FFFFFF');
+    }
+  }
+  // v2: append CanAccessIncompleteBills to Billers (default TRUE for existing billers).
+  const billersSh = ssRef.getSheetByName(SHEET.BILLERS);
+  if (billersSh) {
+    const lastCol = billersSh.getLastColumn();
+    if (lastCol < BILLERS_HEADERS.length) {
+      const missing = BILLERS_HEADERS.slice(lastCol);
+      billersSh.getRange(1, lastCol + 1, 1, missing.length).setValues([missing])
+        .setFontWeight('bold').setBackground(SHEET_HEADER_BG).setFontColor('#FFFFFF');
+      const rows = billersSh.getLastRow();
+      if (rows > 1) {
+        const defaultsPerm = [];
+        for (let i = 0; i < rows - 1; i++) defaultsPerm.push(['TRUE']);
+        // Only fill the new Incomplete permission column (col 15).
+        billersSh.getRange(2, 15, rows - 1, 1).setValues(defaultsPerm);
+      }
+    }
+  }
+
   props.setProperty('SchemaVersion', String(SCHEMA_VERSION));
   invalidateCache_('settings');
+  invalidateCache_('billers');
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +301,9 @@ function doGet(e) {
       case 'bootstrap':      result = apiBootstrap(); break;
       case 'findCustomer':   result = apiFindCustomer(e.parameter.phone, e.parameter.name, { withVisits: true }); break;
       case 'getBillsByPhone': result = needPerm_('canAccessFindEdit') || apiGetBillsByPhone(e.parameter.phone); break;
+      case 'searchBills':    result = needPerm_('canAccessFindEdit') || apiSearchBills(e.parameter.q || e.parameter.query || ''); break;
+      case 'getIncompleteBills': result = needPerm_('canAccessIncompleteBills') || apiGetIncompleteBills(); break;
+      case 'getCancelledBills': result = needPerm_('canAccessIncompleteBills') || apiGetCancelledBills(); break;
       case 'getCustomers':   result = apiGetCustomersList(); break;
       case 'getBill':        result = apiGetBill(e.parameter.billId); break;
       case 'getDashboardData': result = needPerm_('canAccessDashboard') || apiGetDashboardData(e.parameter); break;
@@ -308,6 +345,8 @@ function doPost(e) {
       case 'login':          result = apiLogin(p); break;
       case 'logout':         result = apiLogout(body.token); break;
       case 'saveBill':       result = apiSaveBill(p); break;
+      case 'closeIncompleteBill': result = needPerm_('canAccessIncompleteBills') || apiCloseIncompleteBill(p); break;
+      case 'cancelIncompleteBill': result = needPerm_('canAccessIncompleteBills') || apiCancelIncompleteBill(p); break;
       case 'refreshDashboardSheet': result = apiRefreshDashboardSheet(p); break;
       case 'updateBill':     result = apiUpdateBill(p); break;
       case 'saveCustomer':   result = apiSaveCustomer(p); break;
@@ -465,7 +504,7 @@ function currentPerms_() {
   const all = {
     canAccessTax: true, canAccessBank: true, canAccessFindEdit: true, canAccessStockView: true,
     canAccessStockEdit: true, canAccessReportDownload: true, canAccessDiscount: true,
-    canAccessDashboard: true, canAccessLetterpad: true
+    canAccessDashboard: true, canAccessLetterpad: true, canAccessIncompleteBills: true
   };
   if (isAdminSession_()) return all;
   const b = SESSION_ ? findBillerRow_(SESSION_.billerId) : null;
@@ -511,7 +550,7 @@ const VLIMIT = {
   ADDRESS_MAX: 250, NOTE_MAX: 200, TERMS_MAX: 1200
 };
 const PAYMENT_METHODS = ['Cash', 'Bank'];
-const PAYMENT_STATUSES = ['Cash Collected', 'Pending', 'Paid', 'Failed'];
+const PAYMENT_STATUSES = ['Cash Collected', 'Incomplete', 'Completed', 'Cancelled', 'Pending', 'Paid', 'Failed'];
 
 function vRes_(value, error) { return { value: value, error: error || '' }; }
 
@@ -1456,6 +1495,14 @@ function customerSummary_(row) {
   };
 }
 
+function normalizeBillId_(raw) {
+  const v = String(raw == null ? '' : raw).toUpperCase().replace(/\s/g, '');
+  const prefix = idPrefix_();
+  const parts = prefix.split('-');
+  const re = new RegExp('^(?:' + parts[0] + '-?)?(?:' + (parts[1] || '') + '-?)?(\\d{1,9})$');
+  const m = v.match(re);
+  return m ? prefix + '-' + String(Number(m[1])).padStart(6, '0') : v;
+}
 function billDateStr_(v, ssRef) {
   if (v instanceof Date) return fmtDate_(v, 'yyyy-MM-dd', ssRef);
   const t = String(v == null ? '' : v).trim();
@@ -1520,6 +1567,8 @@ function apiGetBillsByPhone(phone) {
     for (let i = 0; i < data.length; i++) {
       const r = data[i];
       if (!r[0] || normalizeMobile_(r[4]) !== want) continue;
+      // Incomplete bills belong only in the Incomplete Bills menu until closed.
+      if (String(r[11]).trim() === 'Incomplete' || String(r[11]).trim() === 'Cancelled') continue;
       total++;
       const net = Number(r[10]) || 0;
       const grand = computeTax_(net, settings, boolText_(r[20])).grandTotal;
@@ -1527,6 +1576,7 @@ function apiGetBillsByPhone(phone) {
         billId: String(r[0]), date: billDateStr_(r[1], db.ss), customerId: String(r[2] || ''),
         customerName: vLine_(r[3]), companyName: String(r[23] || ''), totalAmount: Math.round(grand * 100) / 100,
         paymentMethod: String(r[8] || ''), paymentStatus: String(r[11] || ''),
+        description: r[25] == null ? '' : String(r[25]),
         source: db.label, editable: db.label === 'Active'
       });
     }
@@ -1537,6 +1587,353 @@ function apiGetBillsByPhone(phone) {
 
 // Validates/cleans the customer fields of a new bill (or a direct
 // saveCustomer call). Returns { ok, values } or { ok:false, error, field }.
+function apiGetIncompleteBills() {
+  const settingsMap = getSettingsMap_();
+  const bills = [];
+  // Active DB only - incomplete bills must still be closable, so they live only on Active.
+  const db = { ss: ss_(), label: 'Active' };
+  const sh = db.ss.getSheetByName(SHEET.BILLS);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, bills: [] };
+  const data = sh.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    const r = data[i];
+    if (!r[0]) continue;
+    if (String(r[11]).trim() !== 'Incomplete') continue;
+    const grandTotal = billGrandTotalFromRow_(r, settingsMap);
+    bills.push({
+      billId: String(r[0]),
+      date: billDateStr_(r[1], db.ss),
+      createdAt: r[16],
+      customerId: String(r[2] || ''),
+      customerName: vLine_(r[3]),
+      companyName: String(r[23] || ''),
+      phone: String(r[4] || ''),
+      billerId: String(r[12] || ''),
+      billerName: String(r[13] || ''),
+      paymentMethod: String(r[8] || ''),
+      totalQty: Number(r[9]) || 0,
+      netAmount: Number(r[10]) || 0,
+      grandTotal: grandTotal,
+      advanceAmount: Number(r[26]) || 0,
+      pendingAmount: Number(r[27]) || 0,
+      description: String(r[25] || ''),
+      advanceReceivedAt: r[28] || '',
+      advanceReceivedBy: String(r[29] || '')
+    });
+  }
+  bills.sort(function (a, b) {
+    const ta = String(a.createdAt || a.date), tb = String(b.createdAt || b.date);
+    return ta < tb ? 1 : ta > tb ? -1 : 0;
+  });
+  return { ok: true, bills: bills };
+}
+
+function apiCloseIncompleteBill(p) {
+  const actor = sessionActorParts_();
+  // When Super Admin is at the counter acting as a biller, prefer session identity.
+  let closerLabel = actor.label;
+  let closerRole = actor.role;
+  let closerId = actor.id;
+  let closerName = actor.name;
+  if (!isAdminSession_()) {
+    const b = findBillerRow_(SESSION_ && SESSION_.billerId);
+    if (!b || !b.active) return { ok: false, error: 'Your biller account is not active.' };
+    closerLabel = 'Biller: ' + b.name + ' (' + b.id + ')';
+    closerRole = 'Biller';
+    closerId = b.id;
+    closerName = b.name;
+  }
+
+  const billId = String(p.billId || '').trim().toUpperCase();
+  if (!billId) return { ok: false, error: 'Bill ID is required.' };
+
+  const received = vMoney_(p.receivedAmount, 'Final Amount Received', true);
+  if (received.error) return { ok: false, error: received.error, field: 'receivedAmount' };
+  const closureMethod = vOneOf_(p.paymentMethod, 'Closure Payment Method', PAYMENT_METHODS);
+  if (closureMethod.error) return { ok: false, error: closureMethod.error, field: 'paymentMethod' };
+  const noteCheck = vFreeText_(p.closureNote || '', 'Closure Note', VLIMIT.NOTE_MAX, false);
+  if (noteCheck.error) return { ok: false, error: noteCheck.error, field: 'closureNote' };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let result;
+  try {
+    const sh = ss_().getSheetByName(SHEET.BILLS);
+    const ids = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 1).getValues();
+    let rowIdx = -1;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      if (String(ids[i][0]).toUpperCase() === billId) { rowIdx = i + 2; break; }
+    }
+    if (rowIdx < 0) return { ok: false, error: 'Bill not found in the active database.' };
+
+    const width = Math.max(BILLS_HEADERS.length, sh.getLastColumn());
+    const row = sh.getRange(rowIdx, 1, 1, width).getValues()[0];
+    while (row.length < BILLS_HEADERS.length) row.push('');
+
+    if (String(row[11]).trim() !== 'Incomplete') {
+      return { ok: false, error: 'This bill has already been closed or is not an incomplete bill.' };
+    }
+
+    const expectedPending = Number(row[27]) || 0;
+    if (Math.abs(received.value - expectedPending) >= 0.01) {
+      return {
+        ok: false, field: 'receivedAmount',
+        error: 'Amount received (₹' + received.value.toFixed(2) + ') must match the pending balance (₹' + expectedPending.toFixed(2) + ').'
+      };
+    }
+
+    const now = new Date();
+    row[11] = 'Completed';
+    row[17] = now;
+    row[18] = closerLabel;
+    row[27] = 0;
+    row[30] = received.value;
+    row[31] = now;
+    row[32] = closerLabel;
+    row[33] = closureMethod.value;
+    const entry = {
+      action: 'CLOSED_COMPLETED',
+      byRole: closerRole,
+      byId: closerId,
+      byName: closerName,
+      byLabel: closerLabel,
+      at: now.toISOString(),
+      amount: received.value,
+      paymentMethod: closureMethod.value,
+      note: (received.value <= 0.004
+        ? ('No balance due - advance covered the full bill' + (noteCheck.value ? '; ' + noteCheck.value : ''))
+        : (noteCheck.value
+          ? ('Final balance ₹' + received.value.toFixed(2) + ' received via ' + closureMethod.value + '; ' + noteCheck.value)
+          : ('Final balance ₹' + received.value.toFixed(2) + ' received via ' + closureMethod.value + '; bill closed')))
+    };
+    row[34] = appendActionHistory_(row[34], entry);
+    sh.getRange(rowIdx, 1, 1, row.length).setValues([row.map(cellSafe_)]);
+    result = { ok: true, billId: billId, closedBy: closerLabel, closedAt: now };
+  } finally {
+    lock.releaseLock();
+  }
+  try { invalidateCache_(); } catch (e) { /* ignore */ }
+  try { refreshMirrorSheets_(); } catch (e) { /* ignore */ }
+  return result;
+}
+
+function apiGetCancelledBills() {
+  const settingsMap = getSettingsMap_();
+  const bills = [];
+  // Active + archives so historical cancellations stay visible.
+  allDbs_().forEach(function (db) {
+    const sh = db.ss.getSheetByName(SHEET.BILLS);
+    if (!sh || sh.getLastRow() < 2) return;
+    const data = sh.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (!r[0]) continue;
+      if (String(r[11]).trim() !== 'Cancelled') continue;
+      const grandTotal = billGrandTotalFromRow_(r, settingsMap);
+      bills.push({
+        billId: String(r[0]),
+        date: billDateStr_(r[1], db.ss),
+        createdAt: r[16],
+        updatedAt: r[17],
+        updatedBy: String(r[18] || ''),
+        customerId: String(r[2] || ''),
+        customerName: vLine_(r[3]),
+        companyName: String(r[23] || ''),
+        phone: String(r[4] || ''),
+        email: String(r[5] || ''),
+        billerId: String(r[12] || ''),
+        billerName: String(r[13] || ''),
+        paymentMethod: String(r[8] || ''),
+        totalQty: Number(r[9]) || 0,
+        netAmount: Number(r[10]) || 0,
+        grandTotal: grandTotal,
+        advanceAmount: Number(r[26]) || 0,
+        pendingAmount: Number(r[27]) || 0,
+        description: String(r[25] || ''),
+        versionNote: String(r[19] || ''),
+        source: db.label,
+        editable: db.label === 'Active',
+        actionHistory: parseActionHistory_(r[34])
+      });
+    }
+  });
+  bills.sort(function (a, b) {
+    const ta = String(a.updatedAt || a.createdAt || a.date);
+    const tb = String(b.updatedAt || b.createdAt || b.date);
+    return ta < tb ? 1 : ta > tb ? -1 : 0;
+  });
+  return { ok: true, bills: bills };
+}
+
+/** Cancel / reject an Incomplete bill (sale failure). Restores stock. Irreversible. */
+function apiCancelIncompleteBill(p) {
+  const actor = sessionActorParts_();
+  let cancelLabel = actor.label;
+  let cancelRole = actor.role;
+  let cancelId = actor.id;
+  let cancelName = actor.name;
+  if (!isAdminSession_()) {
+    const b = findBillerRow_(SESSION_ && SESSION_.billerId);
+    if (!b || !b.active) return { ok: false, error: 'Your biller account is not active.' };
+    cancelLabel = 'Biller: ' + b.name + ' (' + b.id + ')';
+    cancelRole = 'Biller';
+    cancelId = b.id;
+    cancelName = b.name;
+  }
+
+  const billId = String(p.billId || '').trim().toUpperCase();
+  if (!billId) return { ok: false, error: 'Bill ID is required.' };
+  const reason = vFreeText_(p.cancellationReason, 'Cancellation Reason', VLIMIT.NOTE_MAX, true, 3);
+  if (reason.error) {
+    return {
+      ok: false, field: 'cancellationReason',
+      error: !vLine_(p.cancellationReason) ? 'Please enter a reason for cancelling this bill.' : reason.error
+    };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let result;
+  try {
+    const sh = ss_().getSheetByName(SHEET.BILLS);
+    if (!sh) return { ok: false, error: 'Bills sheet missing.' };
+    const ids = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 1).getValues();
+    let rowIdx = -1;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      if (String(ids[i][0]).toUpperCase() === billId) { rowIdx = i + 2; break; }
+    }
+    if (rowIdx < 0) return { ok: false, error: 'Bill not found in the active database.' };
+
+    const width = Math.max(BILLS_HEADERS.length, sh.getLastColumn());
+    const row = sh.getRange(rowIdx, 1, 1, width).getValues()[0];
+    while (row.length < BILLS_HEADERS.length) row.push('');
+
+    if (String(row[11]).trim() !== 'Incomplete') {
+      return { ok: false, error: 'Only Incomplete (advance) bills can be cancelled from this menu.' };
+    }
+
+    // Restore inventory that was deducted when the advance bill was created / last edited.
+    // Items live on the BillItems sheet (not on the bill row).
+    const itemsSh = ss_().getSheetByName(SHEET.BILL_ITEMS);
+    const items = [];
+    if (itemsSh && itemsSh.getLastRow() >= 2) {
+      const itemsData = itemsSh.getDataRange().getValues();
+      for (let i = 1; i < itemsData.length; i++) {
+        if (String(itemsData[i][0]).toUpperCase() === billId) {
+          items.push({
+            name: itemsData[i][1],
+            price: Number(itemsData[i][2]) || 0,
+            qty: Number(itemsData[i][3]) || 0,
+            total: Number(itemsData[i][4]) || 0,
+            discountPercent: Number(itemsData[i][5]) || 0,
+            hsn: itemsData[i][6] == null ? '' : String(itemsData[i][6])
+          });
+        }
+      }
+    }
+    if (items.length) {
+      applyStockChangeForItems_(items, billId, cancelRole, cancelName, cancelId, +1);
+    }
+
+    const now = new Date();
+    row[11] = 'Cancelled';
+    row[17] = now;
+    row[18] = cancelLabel;
+    row[19] = 'Cancelled by ' + cancelLabel + ' on ' +
+      Utilities.formatDate(now, 'Asia/Kolkata', 'd/M/yyyy, h:mm:ss a') + ' IST - ' + reason.value;
+    row[27] = 0; // no pending on a cancelled bill
+    const entry = {
+      action: 'CANCELLED',
+      byRole: cancelRole,
+      byId: cancelId,
+      byName: cancelName,
+      byLabel: cancelLabel,
+      at: now.toISOString(),
+      amount: Number(row[26]) || 0,
+      note: 'Sale cancelled/rejected. Reason: ' + reason.value +
+        (Number(row[26]) > 0 ? ' (Advance received was ₹' + (Number(row[26]) || 0).toFixed(2) + ' - handle refund separately if needed.)' : '')
+    };
+    row[34] = appendActionHistory_(row[34], entry);
+    sh.getRange(rowIdx, 1, 1, row.length).setValues([row.map(cellSafe_)]);
+    result = {
+      ok: true,
+      billId: billId,
+      cancelledBy: cancelLabel,
+      cancelledAt: now,
+      advanceAmount: Number(row[26]) || 0,
+      message: Number(row[26]) > 0
+        ? 'Bill cancelled. Advance of ₹' + (Number(row[26]) || 0).toFixed(2) + ' was received earlier - process any refund outside this bill if required. Stock restored.'
+        : 'Bill cancelled. Stock restored.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+  try { invalidateCache_(); } catch (e) { /* ignore */ }
+  try { refreshMirrorSheets_(); } catch (e) { /* ignore */ }
+  return result;
+}
+
+function apiSearchBills(query) {
+  const qRaw = vLine_(query);
+  if (!qRaw) return { ok: true, bills: [], total: 0 };
+  const q = qRaw.toLowerCase();
+  const qDigits = normalizeMobile_(qRaw);
+  const qBillId = normalizeBillId_(qRaw);
+  const results = [];
+  const seen = {};
+  allDbs_().forEach(function (db) {
+    const sh = db.ss.getSheetByName(SHEET.BILLS);
+    if (!sh || sh.getLastRow() < 2) return;
+    const data = sh.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (!r[0]) continue;
+      if (String(r[11]).trim() === 'Incomplete' || String(r[11]).trim() === 'Cancelled') continue; // incomplete only in Incomplete Bills menu
+      const billId = String(r[0]);
+      if (seen[billId]) continue;
+      const phone = String(r[4] || '');
+      const phoneN = normalizeMobile_(phone);
+      const name = vLine_(r[3]).toLowerCase();
+      const company = vLine_(r[23]).toLowerCase();
+      const desc = vLine_(r[25]).toLowerCase();
+      const idLower = billId.toLowerCase();
+      let match = false;
+      if (idLower.indexOf(q) !== -1 || (qBillId && idLower === String(qBillId).toLowerCase())) match = true;
+      if (!match && qDigits.length >= 4 && (phoneN.indexOf(qDigits) !== -1 || phone.indexOf(qRaw) !== -1)) match = true;
+      if (!match && name && name.indexOf(q) !== -1) match = true;
+      if (!match && company && company.indexOf(q) !== -1) match = true;
+      if (!match && desc && desc.indexOf(q) !== -1) match = true;
+      if (!match) continue;
+      seen[billId] = true;
+      results.push({
+        billId: billId,
+        date: billDateStr_(r[1], db.ss),
+        customerId: String(r[2] || ''),
+        customerName: vLine_(r[3]),
+        companyName: String(r[23] || ''),
+        phone: phone,
+        totalAmount: Number(r[10]) || 0,
+        paymentMethod: String(r[8] || ''),
+        paymentStatus: String(r[11] || ''),
+        description: String(r[25] || ''),
+        advanceAmount: Number(r[26]) || 0,
+        closedAt: r[31] || '',
+        closedBy: String(r[32] || ''),
+        billerName: String(r[13] || ''),
+        source: db.label,
+        editable: db.label === 'Active'
+      });
+    }
+  });
+  results.sort(function (a, b) {
+    const ta = String(a.date), tb = String(b.date);
+    return ta < tb ? 1 : ta > tb ? -1 : 0;
+  });
+  const cap = 300;
+  return { ok: true, bills: results.slice(0, cap), total: results.length, truncated: results.length > cap, query: qRaw };
+}
+
+
 function validateCustomerFields_(p) {
   let nameCheck = vPersonName_(p.customerName, 'Customer Name', true);
   // An EXISTING customer's name (same phone + name already registered) is
@@ -1878,13 +2275,15 @@ function apiGetStockLog(params) {
 // ---------------------------------------------------------------------------
 const BILLER_PERM_FIELDS_ = [
   'canAccessTax', 'canAccessBank', 'canAccessFindEdit', 'canAccessStockView', 'canAccessStockEdit',
-  'canAccessReportDownload', 'canAccessDiscount', 'canAccessDashboard', 'canAccessLetterpad'
+  'canAccessReportDownload', 'canAccessDiscount', 'canAccessDashboard', 'canAccessLetterpad',
+  'canAccessIncompleteBills'
 ];
 // Column number (1-based) of each permission in the Billers sheet.
 const BILLER_PERM_COLS_ = {
   canAccessTax: 6, canAccessBank: 7, canAccessFindEdit: 8,
   canAccessStockView: 9, canAccessStockEdit: 10, canAccessReportDownload: 11,
-  canAccessDiscount: 12, canAccessDashboard: 13, canAccessLetterpad: 14
+  canAccessDiscount: 12, canAccessDashboard: 13, canAccessLetterpad: 14,
+  canAccessIncompleteBills: 15
 };
 
 // Every biller row, cached briefly. Includes the password HASH - this list
@@ -1898,7 +2297,15 @@ function billersRaw_() {
       const row = data[i];
       if (!row[0]) continue;
       const perms = {};
-      BILLER_PERM_FIELDS_.forEach(f => { perms[f] = isTrue_(row[BILLER_PERM_COLS_[f] - 1]); });
+      BILLER_PERM_FIELDS_.forEach(f => {
+        const colIdx = BILLER_PERM_COLS_[f] - 1;
+        // Missing CanAccessIncompleteBills column => default TRUE (existing shops keep access).
+        if (f === 'canAccessIncompleteBills' && (row.length <= colIdx || row[colIdx] === '' || row[colIdx] == null)) {
+          perms[f] = true;
+        } else {
+          perms[f] = isTrue_(row[colIdx]);
+        }
+      });
       out.push({ id: String(row[0]), name: row[1], hash: String(row[2] || ''), active: isTrue_(row[3]), perms: perms });
     }
     return out;
@@ -2077,6 +2484,73 @@ function highestExistingIdSuffix_(sheet, idColIndex) {
 // ---------------------------------------------------------------------------
 // 12. SAVE BILL  (core transaction)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Advance / Incomplete bill helpers
+// ---------------------------------------------------------------------------
+function sessionActorLabel_() {
+  if (isAdminSession_()) return 'Super Admin';
+  if (SESSION_ && SESSION_.role === 'biller') {
+    return 'Biller: ' + (SESSION_.billerName || '') + ' (' + (SESSION_.billerId || '') + ')';
+  }
+  return 'Unknown';
+}
+function sessionActorParts_() {
+  if (isAdminSession_()) return { role: 'Super Admin', id: '', name: 'Super Admin', label: 'Super Admin' };
+  if (SESSION_ && SESSION_.role === 'biller') {
+    const id = SESSION_.billerId || '';
+    const name = SESSION_.billerName || '';
+    return { role: 'Biller', id: id, name: name, label: 'Biller: ' + name + ' (' + id + ')' };
+  }
+  return { role: '', id: '', name: '', label: 'Unknown' };
+}
+
+function parseItemsJson_(raw) {
+  if (!raw) return [];
+  try {
+    const arr = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+    if (!Array.isArray(arr)) return [];
+    return arr.map(function (it) {
+      return {
+        name: String(it.name || ''),
+        price: Number(it.price) || 0,
+        qty: Number(it.qty) || 0,
+        discountPercent: Number(it.discountPercent) || 0,
+        hsn: String(it.hsn || ''),
+        total: Number(it.total) || 0
+      };
+    }).filter(function (it) { return it.name && it.qty > 0; });
+  } catch (e) { return []; }
+}
+function parseActionHistory_(raw) {
+  if (!raw) return [];
+  try {
+    const arr = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function appendActionHistory_(existingRaw, entry) {
+  const hist = parseActionHistory_(existingRaw);
+  hist.push(entry);
+  return JSON.stringify(hist);
+}
+function billGrandTotalFromRow_(row, settingsMap) {
+  // TotalAmount (col 10) is pre-tax net. Recompute tax from stored override.
+  const net = Number(row[10]) || 0;
+  const taxOverride = boolText_(row[20]);
+  const tax = computeTax_(net, settingsMap || getSettingsMap_(), taxOverride);
+  return Math.round(tax.grandTotal * 100) / 100;
+}
+function formatActionHistorySummary_(hist) {
+  if (!hist || !hist.length) return '';
+  return hist.map(function (e) {
+    const when = e.at ? String(e.at).replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC') : '';
+    const who = e.byLabel || e.byName || '';
+    const act = e.action || '';
+    return act + (who ? ' by ' + who : '') + (when ? ' (' + when + ')' : '');
+  }).join(' -> ');
+}
+
 function apiSaveBill(p) {
   // 1. Who is billing - the logged-in biller, or (Super Admin at the
   //    counter) the biller picked on screen + that biller's password.
@@ -2094,6 +2568,9 @@ function apiSaveBill(p) {
   if (billDisc.error) return { ok: false, error: billDisc.error, field: 'discountPercent' };
   const checkedItems = vItems_(p.items, productNameIndex_());
   if (checkedItems.error) return { ok: false, error: checkedItems.error, field: 'items' };
+  const descCheck = vMultiText_(p.description, 'Description', 500);
+  if (descCheck.error) return { ok: false, error: descCheck.error, field: 'description' };
+  const billMode = String(p.billMode || 'FULL').toUpperCase() === 'ADVANCE' ? 'ADVANCE' : 'FULL';
   const f = customer.values;
 
   // 1b. Hard stop if the active spreadsheet is essentially full.
@@ -2159,15 +2636,65 @@ function apiSaveBill(p) {
     const billsSh = ss_().getSheetByName(SHEET.BILLS);
     const billId = nextSequentialId_('bill', true);
 
-    // 5. Cash / Bank only, collected at the counter.
-    const paymentStatus = 'Cash Collected';
+    // 5. Full payment vs advance (incomplete) bill.
+    const now = new Date();
+    const grandTotal = Math.round(totals.grandTotal * 100) / 100;
+    let paymentStatus = 'Cash Collected';
+    let advanceVal = 0;
+    let pendingVal = 0;
+    let advanceAt = '';
+    let advanceBy = '';
+    let creatorLabel = isAdminSession_()
+      ? ('Super Admin (on behalf of ' + billerCheck.billerName + ')')
+      : ('Biller: ' + billerCheck.billerName + ' (' + billerCheck.billerId + ')');
+    let actionEntry;
+    if (billMode === 'ADVANCE') {
+      const adv = vMoney_(p.advanceAmount, 'Advance Amount Received', true);
+      if (adv.error) { result = { ok: false, error: adv.error, field: 'advanceAmount' }; return result; }
+      if (!(adv.value > 0) || !(adv.value < grandTotal)) {
+        result = {
+          ok: false, field: 'advanceAmount',
+          error: 'Advance amount must be greater than 0 and less than the Grand Total (₹' + grandTotal.toFixed(2) + '). Use Full Payment if the full amount is received.'
+        };
+        return result;
+      }
+      paymentStatus = 'Incomplete';
+      advanceVal = adv.value;
+      pendingVal = Math.round((grandTotal - advanceVal) * 100) / 100;
+      advanceAt = now;
+      advanceBy = creatorLabel;
+      actionEntry = {
+        action: 'CREATED_ADVANCE',
+        byRole: isAdminSession_() ? 'Super Admin' : 'Biller',
+        byId: billerCheck.billerId || '',
+        byName: billerCheck.billerName || '',
+        byLabel: creatorLabel,
+        at: now.toISOString(),
+        amount: advanceVal,
+        note: 'Advance received: ₹' + advanceVal.toFixed(2) + ' | Pending: ₹' + pendingVal.toFixed(2)
+      };
+    } else {
+      actionEntry = {
+        action: 'CREATED_FULL',
+        byRole: isAdminSession_() ? 'Super Admin' : 'Biller',
+        byId: billerCheck.billerId || '',
+        byName: billerCheck.billerName || '',
+        byLabel: creatorLabel,
+        at: now.toISOString(),
+        amount: grandTotal,
+        note: 'Full payment collected'
+      };
+    }
+    const actionHistoryJson = JSON.stringify([actionEntry]);
 
     // 6. Bill row (column order = BILLS_HEADERS)
     billsSh.appendRow([
       billId, date.value, customerId, cellSafe_(f.customerName), f.phone, cellSafe_(f.email), cellSafe_(f.address),
       cellSafe_(f.deliveryAddress), method.value, totalQty, totalAmount, paymentStatus,
-      billerCheck.billerId, cellSafe_(String(billerCheck.billerName)), '', '', new Date(), new Date(), '', '',
-      taxOverride, bankOverride, totals.totalDiscPct, cellSafe_(f.companyName || ''), f.customerGstin || ''
+      billerCheck.billerId, cellSafe_(String(billerCheck.billerName)), '', '', now, now, '', '',
+      taxOverride, bankOverride, totals.totalDiscPct, cellSafe_(f.companyName || ''), f.customerGstin || '',
+      cellSafe_(descCheck.value || ''), advanceVal, pendingVal, advanceAt, cellSafe_(advanceBy),
+      0, '', '', '', actionHistoryJson
     ]);
 
     // 7. Line items - LineTotal is the DISCOUNTED total actually billed.
@@ -2181,6 +2708,8 @@ function apiSaveBill(p) {
       ok: true, billId: billId, customerId: customerId, totalAmount: totalAmount,
       totalQty: totalQty, paymentStatus: paymentStatus,
       billerId: billerCheck.billerId, billerName: billerCheck.billerName,
+      description: descCheck.value || '',
+      advanceAmount: advanceVal, pendingAmount: pendingVal, grandTotal: grandTotal,
       items: totals.items.map(it => ({ name: it.name, hsn: it.hsn || '' }))
     };
     if (saveToken) cache.put('save_' + saveToken, JSON.stringify(result), 1800);
@@ -2190,8 +2719,8 @@ function apiSaveBill(p) {
 
   // 8. Refresh the spreadsheet-only report tabs AFTER the lock is released,
   // so another biller's Save never waits on them.
-  refreshMirrorSheets_({ dashboard: true, universal: true, daily: true });
-  return result;
+  if (result && result.ok) refreshMirrorSheets_({ dashboard: true, universal: true, daily: true });
+  return result || { ok: false, error: 'Could not save bill.' };
 }
 
 function appendBillItemRows_(billId, totals) {
@@ -2238,6 +2767,8 @@ function apiGetBill(billId) {
     }
   }
 
+  const settingsMap = getSettingsMap_();
+  const grandTotal = billGrandTotalFromRow_(billRow, settingsMap);
   return {
     ok: true,
     bill: {
@@ -2251,6 +2782,17 @@ function apiGetBill(billId) {
       discountPercent: Number(billRow[22]) || 0,
       companyName: billRow[23] == null ? '' : String(billRow[23]),
       customerGstin: billRow[24] == null ? '' : String(billRow[24]),
+      description: billRow[25] == null ? '' : String(billRow[25]),
+      advanceAmount: Number(billRow[26]) || 0,
+      pendingAmount: Number(billRow[27]) || 0,
+      advanceReceivedAt: billRow[28] || '',
+      advanceReceivedBy: billRow[29] == null ? '' : String(billRow[29]),
+      closureAmount: Number(billRow[30]) || 0,
+      closedAt: billRow[31] || '',
+      closedBy: billRow[32] == null ? '' : String(billRow[32]),
+      closurePaymentMethod: billRow[33] == null ? '' : String(billRow[33]),
+      actionHistory: parseActionHistory_(billRow[34]),
+      grandTotal: grandTotal,
       items: items,
       source: foundDb.label,
       editable: foundDb.label === 'Active'
@@ -2305,6 +2847,28 @@ function apiGetEmailPreview(p) {
 
 // Email BODY - greeting + a clean bill summary table. Plain HTML tables
 // with inline styles only (Outlook and Gmail need that).
+
+function billAdvanceSummary_(bill) {
+  const status = String(bill.paymentStatus || '').trim();
+  const advance = Number(bill.advanceAmount) || 0;
+  const pending = Number(bill.pendingAmount) || 0;
+  const closure = Number(bill.closureAmount) || 0;
+  const isIncomplete = status === 'Incomplete';
+  const hadAdvance = advance > 0 || isIncomplete;
+  return {
+    status: status,
+    isIncomplete: isIncomplete,
+    hadAdvance: hadAdvance,
+    advance: advance,
+    pending: pending,
+    closure: closure,
+    description: String(bill.description || '').trim(),
+    advanceReceivedBy: String(bill.advanceReceivedBy || '').trim(),
+    closedBy: String(bill.closedBy || '').trim(),
+    closurePaymentMethod: String(bill.closurePaymentMethod || '').trim()
+  };
+}
+
 function buildEmailBillBodyHtml_(bill, s, totals) {
   const tax = totals.tax;
   const ink = '#1F1B1B';
@@ -2335,16 +2899,34 @@ function buildEmailBillBodyHtml_(bill, s, totals) {
   if (totals.totalDiscPct > 0) totalsRows += totalRow_('Additional Discount (' + totals.totalDiscPct + '%)', '-₹' + money_(totals.totalDiscountAmount));
   if (tax.showTaxSection) totalsRows += totalRow_('Tax', '₹' + money_(tax.taxTotal));
   totalsRows += totalRow_('Grand Total', '₹' + money_(tax.grandTotal), true);
+  const advInfo = billAdvanceSummary_(bill);
+  if (advInfo.isIncomplete) {
+    totalsRows += totalRow_('Advance Received', '₹' + money_(advInfo.advance));
+    totalsRows += totalRow_('Pending Balance (Yet to Receive)', '₹' + money_(advInfo.pending));
+  } else if (advInfo.hadAdvance) {
+    totalsRows += totalRow_('Advance Received', '₹' + money_(advInfo.advance));
+    if (advInfo.closure > 0) totalsRows += totalRow_('Balance Collected on Closure', '₹' + money_(advInfo.closure));
+  }
 
   const head = 'padding:12px 10px;' + font + 'font-size:12.5px;line-height:20px;text-transform:uppercase;letter-spacing:.3px;color:#ffffff;background-color:#D42A30;';
   const words = s.ShowAmountInWords !== false
     ? '<tr><td style="' + font + 'font-size:13px;line-height:20px;color:#5A5150;font-style:italic;padding:0 0 22px;">' + escHtml_(amountInWordsIN_(tax.grandTotal)) + '</td></tr>'
     : '';
 
+  let greetingExtra = '';
+  if (advInfo.isIncomplete) {
+    greetingExtra = ' This is an <b>advance / incomplete</b> invoice: <b>₹' + money_(advInfo.advance) + '</b> was received as advance, and <b>₹' + money_(advInfo.pending) + '</b> is still pending.';
+  } else if (advInfo.hadAdvance) {
+    greetingExtra = ' This invoice was completed after an advance of <b>₹' + money_(advInfo.advance) + '</b>.';
+  }
+  if (advInfo.description) {
+    greetingExtra += ' Note: <i>' + escHtml_(advInfo.description) + '</i>.';
+  }
+
   return '' +
     '<tr><td align="left" style="' + font + 'font-size:15px;line-height:24px;color:' + ink + ';padding-bottom:22px;">' +
     '<b>Dear ' + escHtml_(bill.customerName || 'Customer') + ',</b><br><br>' +
-    'Thank you for your purchase from ' + escHtml_(s.CompanyName || 'us') + '. Here’s a summary of Invoice <b>' + escHtml_(String(bill.billId)) + '</b>, dated ' + escHtml_(formatDate_(bill.date)) + '. The full invoice is attached to this email as a PDF.' +
+    'Thank you for your purchase from ' + escHtml_(s.CompanyName || 'us') + '. Here’s a summary of Invoice <b>' + escHtml_(String(bill.billId)) + '</b>, dated ' + escHtml_(formatDate_(bill.date)) + '.' + greetingExtra + ' The full invoice is attached to this email as a PDF.' +
     '</td></tr>' +
     '<tr><td style="padding-bottom:14px;">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ' + border + ';border-collapse:collapse;">' +
@@ -2588,6 +3170,20 @@ function buildBillHtmlForPdf_(bill, s, totals) {
     totalsRows += '<div class="row"><span>Tax Total</span><span>₹' + money_(tax.taxTotal) + '</span></div>';
   }
   totalsRows += '<div class="row grand"><span>Grand Total</span><span>₹' + money_(tax.grandTotal) + '</span></div>';
+  const advInfoPdf = billAdvanceSummary_(bill);
+  if (advInfoPdf.isIncomplete) {
+    totalsRows += '<div class="row"><span>Advance Received</span><span>₹' + money_(advInfoPdf.advance) + '</span></div>';
+    totalsRows += '<div class="row disc"><span>Pending Balance (Yet to Receive)</span><span>₹' + money_(advInfoPdf.pending) + '</span></div>';
+    totalsRows += '<div class="row"><span>Payment Status</span><span>Advance Received (Incomplete)</span></div>';
+  } else if (advInfoPdf.hadAdvance) {
+    totalsRows += '<div class="row"><span>Advance Received</span><span>₹' + money_(advInfoPdf.advance) + '</span></div>';
+    if (advInfoPdf.closure > 0) {
+      totalsRows += '<div class="row"><span>Balance Collected on Closure</span><span>₹' + money_(advInfoPdf.closure) + '</span></div>';
+    }
+  }
+  const descPdfHtml = advInfoPdf.description
+    ? '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escHtml_(advInfoPdf.description) + '</div>'
+    : '';
   const wordsHtml = s.ShowAmountInWords !== false ? '<div class="bill-words">Amount in words: <b>' + escHtml_(amountInWordsIN_(tax.grandTotal)) + '</b></div>' : '';
 
   const logo = getLogoDataUri_(s.PrintLogoURL || s.LogoURL || '');
@@ -2692,6 +3288,8 @@ function buildBillHtmlForPdf_(bill, s, totals) {
     '.bill-totals .row.disc{color:' + themeDiscount + ';font-size:12px;}' +
     '.bill-totals .grand{font-size:16px;font-weight:800;border-top:2px solid ' + themeHeading + ';padding-top:6px;margin-top:4px;}' +
     '.bill-words{margin-top:8px;font-size:11.5px;color:' + themeMuted + ';text-align:right;}' +
+    '.bill-desc{margin:8px 0 4px;font-size:12px;color:' + themeMuted + ';}' +
+    '.bill-desc-label{font-weight:700;color:' + themeHeading + ';margin-right:4px;}' +
     '.bill-words b{color:' + themeHeading + ';font-weight:700;}' +
     '.bill-terms{margin-top:14px;font-size:10.5px;color:' + themeMuted + ';border:1px solid ' + themeBorder + ';border-radius:4px;padding:8px 10px;}' +
     '.bill-terms-title{font-weight:700;color:' + themeHeading + ';text-transform:uppercase;letter-spacing:.3px;font-size:10px;margin-bottom:3px;}' +
@@ -2710,6 +3308,7 @@ function buildBillHtmlForPdf_(bill, s, totals) {
     '<div class="bill-meta-col">' + leftMeta.map(function (l) { return '<div>' + l + '</div>'; }).join('') + '</div>' +
     '<div class="bill-meta-col">' + rightMeta.map(function (l) { return '<div>' + l + '</div>'; }).join('') + '</div>' +
     '</div>' +
+    descPdfHtml +
     '<table class="bill-table"><thead>' + tableHead + '</thead><tbody>' + rows + '</tbody></table>' +
     '<div class="bill-totals">' + totalsRows + '</div>' +
     wordsHtml +
@@ -2759,16 +3358,23 @@ function authorizeBillEdit_() {
     return {
       ok: true, updatedByLabel: 'Super Admin',
       performerRole: 'Super Admin', performerName: 'Super Admin', performerId: '',
-      canAccessTax: true, canAccessBank: true, canAccessDiscount: true
+      canAccessTax: true, canAccessBank: true, canAccessDiscount: true,
+      canAccessFindEdit: true, canAccessIncompleteBills: true
     };
   }
   const b = findBillerRow_(SESSION_.billerId);
   if (!b || !b.active) return { ok: false, error: 'This biller ID is deactivated' };
-  if (!b.perms.canAccessFindEdit) return { ok: false, error: 'You do not have Find/Edit access. Ask the Super Admin to switch it on.' };
+  const canFind = !!b.perms.canAccessFindEdit;
+  // Missing column defaults true (same as billersRaw_).
+  const canInc = b.perms.canAccessIncompleteBills !== false;
+  if (!canFind && !canInc) {
+    return { ok: false, error: 'You do not have Find/Edit or Incomplete Bills access. Ask the Super Admin to switch it on.' };
+  }
   return {
     ok: true, updatedByLabel: 'Biller: ' + b.name + ' (' + b.id + ')',
     performerRole: 'Biller', performerName: b.name, performerId: b.id,
-    canAccessTax: b.perms.canAccessTax, canAccessBank: b.perms.canAccessBank, canAccessDiscount: b.perms.canAccessDiscount
+    canAccessTax: b.perms.canAccessTax, canAccessBank: b.perms.canAccessBank, canAccessDiscount: b.perms.canAccessDiscount,
+    canAccessFindEdit: canFind, canAccessIncompleteBills: canInc
   };
 }
 
@@ -2808,6 +3414,12 @@ function apiUpdateBill(p) {
     while (original.length < BILLS_HEADERS.length) original.push('');
     const row = original.slice();
     const f = p.fields || {};
+    // Biller with only Incomplete access may edit Incomplete bills, not completed ones.
+    if (!isAdminSession_() && auth.canAccessFindEdit === false) {
+      if (String(original[11]).trim() !== 'Incomplete') {
+        return { ok: false, error: 'Without Find/Edit access you can only correct Incomplete (advance) bills.' };
+      }
+    }
 
     // ---- 1. Validate EVERYTHING before writing ANYTHING. Only fields that
     // actually changed are checked against the rules.
@@ -2823,8 +3435,15 @@ function apiUpdateBill(p) {
       ['paymentMethod', 8, function (v) { return vOneOf_(v, 'Payment Method', PAYMENT_METHODS); }],
       ['paymentStatus', 11, function (v) { return vOneOf_(v, 'Payment Status', PAYMENT_STATUSES); }],
       ['companyName', 23, function (v) { return vOrgName_(v, 'Company Name', 80); }],
-      ['customerGstin', 24, function (v) { return vGstin_(v, 'Customer GSTIN'); }]
+      ['customerGstin', 24, function (v) { return vGstin_(v, 'Customer GSTIN'); }],
+      ['description', 25, function (v) { return vMultiText_(v, 'Description', 500); }]
     ];
+    // Incomplete bills cannot be force-flipped to a completed status via edit -
+    // closure must go through closeIncompleteBill so amounts are verified.
+    if (String(original[11]).trim() === 'Incomplete' && f.paymentStatus !== undefined &&
+        String(f.paymentStatus).trim() !== 'Incomplete') {
+      return { ok: false, error: 'Incomplete bills must be closed from the Incomplete Bills menu so the final balance is verified.' };
+    }
     for (let k = 0; k < fieldRules.length; k++) {
       const key = fieldRules[k][0], col = fieldRules[k][1];
       if (!changed(key, col)) continue;
@@ -2892,6 +3511,25 @@ function apiUpdateBill(p) {
     row[20] = taxOverride;
     row[21] = bankOverride;
     row[22] = totals.totalDiscPct;
+    // Keep PendingAmount in sync when an Incomplete bill's totals change.
+    if (String(row[11]).trim() === 'Incomplete') {
+      const advanceAmt = Number(row[26]) || 0;
+      const newGrand = Math.round(totals.grandTotal * 100) / 100;
+      // Pending floors at 0. If the revised total is covered by advance already
+      // received (or is lower), the bill can be closed with ₹0 balance due.
+      row[27] = Math.max(0, Math.round((newGrand - advanceAmt) * 100) / 100);
+    }
+    // Append EDITED action to ActionHistory.
+    const editEntry = {
+      action: 'EDITED',
+      byRole: auth.performerRole || '',
+      byId: auth.performerId || '',
+      byName: auth.performerName || '',
+      byLabel: auth.updatedByLabel || '',
+      at: now.toISOString(),
+      note: note.value
+    };
+    row[34] = appendActionHistory_(row[34], editEntry);
     sh.getRange(rowIdx, 1, 1, row.length).setValues([row.map((v, k) => v === original[k] ? keepType_(v) : cellSafe_(v))]);
 
     if (newItems) {
@@ -3280,7 +3918,10 @@ const UNIVERSAL_REPORT_HEADERS = [
   'Net LineTotal', 'PaymentMethod',
   'Bill Total Qty', 'Bill Total Amount',
   'PaymentStatus', 'UpdatedAt', 'UpdatedBy', 'VersionNote',
-  'ShowTaxOverride', 'ShowBankOverride', 'First Line Of Bill'
+  'ShowTaxOverride', 'ShowBankOverride', 'First Line Of Bill',
+  'Description', 'Advance Amount', 'Advance Date & Time', 'Advance Collected By',
+  'Closure Amount', 'Closure Date & Time', 'Closed By', 'Closure Payment Method',
+  'Pending Amount', 'Audit Trail Summary'
 ];
 
 // Shared by the website report and the spreadsheet mirror tab.
@@ -3358,7 +3999,17 @@ function apiGetUniversalReport() {
         showTaxOverride: bill[20] || '',
         showBankOverride: bill[21] || '',
         source: db.label,
-        isFirstLineOfBill: isFirstLine ? 'TRUE' : 'FALSE'
+        isFirstLineOfBill: isFirstLine ? 'TRUE' : 'FALSE',
+        description: bill[25] == null ? '' : String(bill[25]),
+        advanceAmount: Number(bill[26]) || 0,
+        advanceReceivedAt: fmtDate_(bill[28], 'yyyy-MM-dd HH:mm:ss', db.ss),
+        advanceReceivedBy: bill[29] == null ? '' : String(bill[29]),
+        closureAmount: Number(bill[30]) || 0,
+        closedAt: fmtDate_(bill[31], 'yyyy-MM-dd HH:mm:ss', db.ss),
+        closedBy: bill[32] == null ? '' : String(bill[32]),
+        closurePaymentMethod: bill[33] == null ? '' : String(bill[33]),
+        pendingAmount: Number(bill[27]) || 0,
+        auditSummary: formatActionHistorySummary_(parseActionHistory_(bill[34]))
       });
     }
   });
@@ -3412,7 +4063,10 @@ function buildUniversalReportSheet_(pre) {
       b.lineTotal,
       bill[8], Number(bill[9]) || 0, Number(bill[10]) || 0,
       bill[11], fmtDate_(bill[17], 'yyyy-MM-dd HH:mm'), bill[18] || '', bill[19] || '',
-      bill[20] || '', bill[21] || '', isFirstLine
+      bill[20] || '', bill[21] || '', isFirstLine,
+      bill[25] || '', Number(bill[26]) || 0, fmtDate_(bill[28], 'yyyy-MM-dd HH:mm:ss'), bill[29] || '',
+      Number(bill[30]) || 0, fmtDate_(bill[31], 'yyyy-MM-dd HH:mm:ss'), bill[32] || '', bill[33] || '',
+      Number(bill[27]) || 0, formatActionHistorySummary_(parseActionHistory_(bill[34]))
     ]);
   }
 

@@ -20,8 +20,8 @@ const CONFIG = {
 // Bump this whenever you redeploy app.js - printed on load so you can
 // confirm in the browser console (F12) that the page is actually running
 // the file you think it's running, not a cached older copy.
-const FRONTEND_BUILD = 'KLG-2026-10-22-01';
-const EXPECTED_BACKEND_BUILD = 'KLG-2026-10-22-01'; // must match BACKEND_BUILD in Code.gs
+const FRONTEND_BUILD = 'KLG-2026-12-04-01';
+const EXPECTED_BACKEND_BUILD = 'KLG-2026-12-04-01'; // must match BACKEND_BUILD in Code.gs
 console.log('KLG billing app.js build', FRONTEND_BUILD);
 
 // Shows a impossible-to-miss banner at the top of the app the moment we can
@@ -67,7 +67,7 @@ const state = {
   customCharts: [],
   themeChartPalette: ['#EB343A', '#F48F33', '#B8232A', '#F7B267', '#8C2F39', '#5A5150', '#2E86AB', '#6C4FB6', '#1F9E78', '#D4A017', '#7A5C61', '#3D5A80'],
   // Filled from the SERVER at bootstrap (r.me) - never from browser storage.
-  session: { role: null, billerId: '', billerName: '', canAccessTax: false, canAccessBank: false, canAccessFindEdit: false, canAccessStockView: false, canAccessStockEdit: false, canAccessReportDownload: false, canAccessDiscount: false, canAccessDashboard: false, canAccessLetterpad: false }
+  session: { role: null, billerId: '', billerName: '', canAccessTax: false, canAccessBank: false, canAccessFindEdit: false, canAccessStockView: false, canAccessStockEdit: false, canAccessReportDownload: false, canAccessDiscount: false, canAccessDashboard: false, canAccessLetterpad: false, canAccessIncompleteBills: false }
 };
 
 // -------------------------------------------------------------------------
@@ -343,19 +343,21 @@ const DIGIT_FILTERS_ = ['mobile', 'shopPhone', 'whatsappIntl', 'digits'];
 // `num` = numeric field { decimals, min, max }, plus keyboard hints for phones.
 const INPUT_RULES = [
   // Customer (Create Bill + Find/Edit)
-  ['#f_customerName, #edit_customerName', { filter: 'personName', max: 60, autocomplete: 'off' }],
-  ['#f_companyName, #edit_companyName', { filter: 'orgName', max: 80, autocomplete: 'off' }],
-  ['#f_customerGstin, #edit_customerGstin, #s_gst', { filter: 'upperAlnum', max: 15, autocomplete: 'off' }],
-  ['#f_phone, #edit_phone', { filter: 'mobile', inputmode: 'numeric', autocomplete: 'off' }],
-  ['#f_email, #edit_email, #share_email, #s_companyEmail', { filter: 'email', max: 100, inputmode: 'email' }],
-  ['#f_address, #f_deliveryAddress, #edit_address, #edit_deliveryAddress, #s_address', { filter: 'address', max: VLIMIT.ADDRESS_MAX, multiline: true }],
+  ['#f_customerName, #edit_customerName, #inc_customerName', { filter: 'personName', max: 60, autocomplete: 'off' }],
+  ['#f_companyName, #edit_companyName, #inc_companyName', { filter: 'orgName', max: 80, autocomplete: 'off' }],
+  ['#f_customerGstin, #edit_customerGstin, #inc_customerGstin, #s_gst', { filter: 'upperAlnum', max: 15, autocomplete: 'off' }],
+  ['#f_phone, #edit_phone, #inc_phone', { filter: 'mobile', inputmode: 'numeric', autocomplete: 'off' }],
+  ['#f_email, #edit_email, #inc_email, #share_email, #s_companyEmail', { filter: 'email', max: 100, inputmode: 'email' }],
+  ['#f_address, #f_deliveryAddress, #edit_address, #edit_deliveryAddress, #inc_address, #inc_deliveryAddress, #s_address', { filter: 'address', max: VLIMIT.ADDRESS_MAX, multiline: true }],
+  ['#f_description, #edit_description, #inc_description, #inc_note, #close_note', { filter: 'freeText', max: 500, multiline: true }],
+  ['#f_advanceAmount, #close_receivedAmount', { num: { decimals: 2, min: 0, max: VLIMIT.MONEY_MAX } }],
   ['#edit_note', { filter: 'freeText', max: VLIMIT.NOTE_MAX }],
   // Line items
   ['.row-product-input, .erow-name, #np_name, .pt-name', { filter: 'productName', max: 80 }],
   ['#np_hsn, .pt-hsn', { filter: 'digits', max: 8, inputmode: 'numeric' }],
   ['.row-price, .erow-price, #np_price, .pt-price', { num: { decimals: 2, min: 0, max: VLIMIT.MONEY_MAX } }],
   ['.row-qty, .erow-qty', { num: { decimals: 0, min: 1, max: VLIMIT.QTY_MAX } }],
-  ['.row-discount, .erow-discount, #f_totalDiscountPct, #edit_totalDiscountPct, #s_cgst, #s_sgst', { num: { decimals: 2, min: 0, max: 100 } }],
+  ['.row-discount, .erow-discount, #f_totalDiscountPct, #edit_totalDiscountPct, #inc_totalDiscountPct, #s_cgst, #s_sgst', { num: { decimals: 2, min: 0, max: 100 } }],
   // Inventory
   ['#np_stock, .inv-stock-input', { num: { decimals: 0, min: 0, max: VLIMIT.STOCK_MAX } }],
   ['.inv-threshold-input', { num: { decimals: 0, min: 0, max: VLIMIT.THRESHOLD_MAX } }],
@@ -630,6 +632,16 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     if (btn.dataset.view === 'reports') loadReport(reportState.active);
     if (btn.dataset.view === 'admin') checkSpreadsheetCapacity_();
     if (btn.dataset.view === 'billing') checkBillingCapacityGate_();
+    if (btn.dataset.view === 'incomplete') {
+      document.getElementById('incompleteDetailPanel').style.display = 'none';
+      document.getElementById('incompleteListWrap').style.display = '';
+      loadIncompleteBills();
+    }
+    if (btn.dataset.view === 'cancelled') {
+      document.getElementById('cancelledDetailPanel').style.display = 'none';
+      document.getElementById('cancelledListWrap').style.display = '';
+      loadCancelledBills();
+    }
     if (btn.dataset.view === 'letterpad') initLetterpad_();
   });
 });
@@ -666,6 +678,15 @@ async function bootstrapApp() {
     // right away whether the database is full, so the popup shows before
     // anyone starts typing a bill, not just after they hit Save.
     checkBillingCapacityGate_();
+    // Soft badge count for Incomplete Bills (non-blocking).
+    if (canSeeIncompleteMenu_()) {
+      apiGet('getIncompleteBills').then(r => {
+        if (r && r.ok) updateIncompleteBadge_((r.bills || []).length);
+      }).catch(() => {});
+      apiGet('getCancelledBills').then(r => {
+        if (r && r.ok) updateCancelledBadge_((r.bills || []).length);
+      }).catch(() => {});
+    }
   } catch (err) {
     toast('Could not load app data. Check API_URL.', 'error');
   }
@@ -1262,7 +1283,7 @@ function populateBillerDropdown() {
 // the role or permissions is stored in the browser, so editing browser
 // storage can't unlock anything (and the server re-checks every action anyway).
 const PERM_KEYS_ = ['canAccessTax', 'canAccessBank', 'canAccessFindEdit', 'canAccessStockView', 'canAccessStockEdit',
-  'canAccessReportDownload', 'canAccessDiscount', 'canAccessDashboard', 'canAccessLetterpad'];
+  'canAccessReportDownload', 'canAccessDiscount', 'canAccessDashboard', 'canAccessLetterpad', 'canAccessIncompleteBills'];
 function loadSessionRole_(me) {
   if (!me) return;
   state.session.role = me.role === 'admin' ? 'admin' : 'biller';
@@ -1303,6 +1324,11 @@ function canSeeDashboardMenu_() {
 function canSeeLetterpadMenu_() {
   if (state.session.role !== 'biller') return true;
   return !!state.session.canAccessLetterpad;
+}
+function canSeeIncompleteMenu_() {
+  if (state.session.role !== 'biller') return true;
+  // Default true when field is missing (older sessions / billers before migration).
+  return state.session.canAccessIncompleteBills !== false;
 }
 // True if discounts can be used at all right now - needs BOTH the admin's
 // master "Show Discount Option" switch in Settings AND this specific
@@ -1348,6 +1374,8 @@ function applyRoleToUI() {
   const navAdmin = document.querySelector('.nav-item[data-view="admin"]');
   const navInventory = document.querySelector('.nav-item[data-view="inventory"]');
   const navLetterpad = document.querySelector('.nav-item[data-view="letterpad"]');
+  const navIncomplete = document.querySelector('.nav-item[data-view="incomplete"]');
+  const navCancelled = document.querySelector('.nav-item[data-view="cancelled"]');
   const reportDownloadBtn = document.getElementById('reportDownloadBtn');
   if (reportDownloadBtn) reportDownloadBtn.style.display = canDownloadReports_() ? '' : 'none';
 
@@ -1357,6 +1385,8 @@ function applyRoleToUI() {
     if (navLookup) navLookup.style.display = state.session.canAccessFindEdit ? '' : 'none';
     if (navInventory) navInventory.style.display = canSeeInventoryMenu_() ? '' : 'none';
     if (navLetterpad) navLetterpad.style.display = canSeeLetterpadMenu_() ? '' : 'none';
+    if (navIncomplete) navIncomplete.style.display = canSeeIncompleteMenu_() ? '' : 'none';
+    if (navCancelled) navCancelled.style.display = canSeeIncompleteMenu_() ? '' : 'none';
 
     document.getElementById('billerAuthFields').style.display = 'none';
     document.getElementById('billerLockedField').style.display = '';
@@ -1371,7 +1401,9 @@ function applyRoleToUI() {
     const blocked = (activeView === 'dashboard' && !canSeeDashboardMenu_()) || activeView === 'admin' ||
       (activeView === 'lookup' && !state.session.canAccessFindEdit) ||
       (activeView === 'inventory' && !canSeeInventoryMenu_()) ||
-      (activeView === 'letterpad' && !canSeeLetterpadMenu_());
+      (activeView === 'letterpad' && !canSeeLetterpadMenu_()) ||
+      (activeView === 'incomplete' && !canSeeIncompleteMenu_()) ||
+      (activeView === 'cancelled' && !canSeeIncompleteMenu_());
     if (blocked) {
       document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
       document.querySelector('.nav-item[data-view="billing"]').classList.add('active');
@@ -1384,6 +1416,8 @@ function applyRoleToUI() {
     if (navLookup) navLookup.style.display = '';
     if (navInventory) navInventory.style.display = '';
     if (navLetterpad) navLetterpad.style.display = '';
+    if (navIncomplete) navIncomplete.style.display = '';
+    if (navCancelled) navCancelled.style.display = '';
 
     document.getElementById('billerAuthFields').style.display = 'contents';
     document.getElementById('billerLockedField').style.display = 'none';
@@ -2029,7 +2063,7 @@ function updatePaymentNote() {
 // -------------------------------------------------------------------------
 // 10. LIVE BILL PREVIEW
 // -------------------------------------------------------------------------
-['f_date', 'f_customerName', 'f_phone', 'f_email', 'f_address', 'f_deliveryAddress', 'f_paymentMethod', 'f_companyName', 'f_customerGstin']
+['f_date', 'f_customerName', 'f_phone', 'f_email', 'f_address', 'f_deliveryAddress', 'f_paymentMethod', 'f_companyName', 'f_customerGstin', 'f_description']
   .forEach(id => document.getElementById(id).addEventListener('input', renderPreview));
 
 // Every date/time shown in this app is the shop's IST time, not whatever
@@ -2215,6 +2249,27 @@ function renderPreview() {
 
   const bankOverride = getToggleOverrideForPreview_('billBankToggleField', 'f_showBankToggle');
   const { totalsHtml, footHtml } = buildBillTotalsAndFooterHtml(totals, totalQty, s, billerName, '', bankOverride);
+  const grand = (totals.tax && totals.tax.grandTotal != null) ? totals.tax.grandTotal : totals.netAmount;
+  window.__lastPreviewGrandTotal = grand;
+  updateAdvancePendingHint_();
+
+  const descVal = vLine_((document.getElementById('f_description') || {}).value || '');
+  const descHtml = descVal
+    ? '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escapeHtml(descVal) + '</div>'
+    : '';
+
+  let advanceHtml = '';
+  const modeEl = document.getElementById('f_billMode');
+  if (modeEl && modeEl.value === 'ADVANCE') {
+    const adv = Number((document.getElementById('f_advanceAmount') || {}).value) || 0;
+    const pending = Math.max(0, Math.round((grand - adv) * 100) / 100);
+    advanceHtml =
+      '<div class="bill-advance-box">' +
+      '<div class="row"><span>Advance Received</span><span>' + formatMoney(adv) + '</span></div>' +
+      '<div class="row pending"><span>Pending Balance (Yet to Receive)</span><span>' + formatMoney(pending) + '</span></div>' +
+      '<div class="row status"><span>Status</span><span>Advance Received (Incomplete)</span></div>' +
+      '</div>';
+  }
 
   const paper = document.getElementById('billPaper');
   paper.innerHTML = `
@@ -2224,8 +2279,10 @@ function renderPreview() {
       paymentLabel: paymentMethodLabel(paymentMethod),
       address, deliveryAddress
     })}
+    ${descHtml}
     ${buildBillItemsTableHtml(totals)}
     ${totalsHtml}
+    ${advanceHtml}
     ${footHtml}
   `;
   fitBillScale_('billScaleOuter', 'billPaper');
@@ -2299,6 +2356,8 @@ function validateBillForm() {
     ['f_customerGstin', vGstin_(document.getElementById('f_customerGstin').value, 'Customer GSTIN'), 'customerGstin']
   ];
   if (discountsOn) checks.push(['f_totalDiscountPct', vPercent_(document.getElementById('f_totalDiscountPct').value, 'Additional Discount %'), 'discountPercent']);
+  const descEl = document.getElementById('f_description');
+  if (descEl) checks.push(['f_description', vMultiText_(descEl.value, 'Description', 500), 'description']);
 
   // Line items - every filled-in row must be complete and sensible. A row
   // left completely untouched (no service, price 0) is simply ignored, as
@@ -2365,6 +2424,9 @@ async function saveBill() {
   const taxOverride = getToggleOverrideForPreview_('billTaxToggleField', 'f_showTaxToggle');
   const bankOverride = getToggleOverrideForPreview_('billBankToggleField', 'f_showBankToggle');
 
+  const billMode = (document.getElementById('f_billMode') || {}).value || 'FULL';
+  const advanceRaw = (document.getElementById('f_advanceAmount') || {}).value || '';
+  const descEl = document.getElementById('f_description');
   const payload = {
     date: clean.date,
     customerId: document.getElementById('f_customerId').value || '',
@@ -2375,7 +2437,10 @@ async function saveBill() {
     deliveryAddress: clean.deliveryAddress,
     companyName: clean.companyName,
     customerGstin: clean.customerGstin,
+    description: descEl ? descEl.value : '',
     paymentMethod: document.getElementById('f_paymentMethod').value,
+    billMode: billMode,
+    advanceAmount: billMode === 'ADVANCE' ? advanceRaw : 0,
     items: clean.items,
     billerId, billerPassword,
     taxOverride: taxOverride === undefined ? '' : (taxOverride ? 'TRUE' : 'FALSE'),
@@ -2383,6 +2448,18 @@ async function saveBill() {
     discountPercent: clean.discountPercent,
     saveToken: billSaveToken_
   };
+
+  // Client-side advance sanity check (server re-validates against true grand total).
+  if (billMode === 'ADVANCE') {
+    const adv = Number(advanceRaw);
+    const grand = window.__lastPreviewGrandTotal != null ? window.__lastPreviewGrandTotal : 0;
+    if (!(adv > 0) || (grand > 0 && !(adv < grand))) {
+      statusEl.textContent = 'Advance amount must be greater than 0 and less than the Grand Total. Use Full Payment if the full amount is received.';
+      statusEl.className = 'biller-status err';
+      toast(statusEl.textContent, 'error');
+      return;
+    }
+  }
 
   // Soft stock-shortage guard: warn (don't silently block) if this bill
   // would take a tracked product below zero - the biller can still choose
@@ -2428,8 +2505,19 @@ async function saveBill() {
 
     const badge = document.getElementById('statusBadge');
     badge.style.display = 'inline-block';
-    badge.textContent = 'Cash Collected'; badge.className = 'badge cash';
-    toast('Bill ' + r.billId + ' saved!', 'success');
+    if (r.paymentStatus === 'Incomplete') {
+      badge.textContent = 'Advance Received (Incomplete)';
+      badge.className = 'badge pending';
+    } else {
+      badge.textContent = 'Cash Collected';
+      badge.className = 'badge cash';
+    }
+    toast(r.paymentStatus === 'Incomplete' ? ('Incomplete bill ' + r.billId + ' saved! Moved to Incomplete Bills.') : ('Bill ' + r.billId + ' saved!'), 'success');
+    if (r.paymentStatus === 'Incomplete' && canSeeIncompleteMenu_()) {
+      apiGet('getIncompleteBills').then(ir => {
+        if (ir && ir.ok) updateIncompleteBadge_((ir.bills || []).length);
+      }).catch(() => {});
+    }
     renderPreview();
 
     // Freeze exactly what's on screen right now into the print snapshot,
@@ -2439,13 +2527,22 @@ async function saveBill() {
     document.getElementById('printSnapshot').innerHTML = document.getElementById('billPaper').innerHTML;
     document.body.setAttribute('data-print-target', 'printSnapshot');
 
-    openShareModal(r.billId, 'Bill ' + r.billId + ' saved! Share it?', {
+    openShareModal(r.billId,
+      r.paymentStatus === 'Incomplete'
+        ? ('Incomplete bill ' + r.billId + ' saved! Share advance details?')
+        : ('Bill ' + r.billId + ' saved! Share it?'),
+      {
       customerName: payload.customerName,
       date: formatBillDate(payload.date),
       items: payload.items,
       totalDiscountPct: payload.discountPercent || 0,
       taxOverride: payload.taxOverride === 'TRUE',
       paymentMethod: payload.paymentMethod,
+      paymentStatus: r.paymentStatus || 'Cash Collected',
+      advanceAmount: Number(r.advanceAmount) || 0,
+      pendingAmount: Number(r.pendingAmount) || 0,
+      grandTotal: r.grandTotal != null ? Number(r.grandTotal) : undefined,
+      description: payload.description || '',
       phone: payload.phone,
       email: payload.email,
       // For the thermal receipt (same values the saved bill shows)
@@ -2503,6 +2600,14 @@ async function resetBillingForm() {
   document.getElementById('f_customerId').value = '';
   document.getElementById('custMatchHint').textContent = '';
   hidePhoneCustomerList_(); // the next bill starts with no number, so no list
+  const descEl = document.getElementById('f_description');
+  if (descEl) descEl.value = '';
+  const modeEl = document.getElementById('f_billMode');
+  if (modeEl) modeEl.value = 'FULL';
+  const advEl = document.getElementById('f_advanceAmount');
+  if (advEl) advEl.value = '';
+  const advWrap = document.getElementById('f_advanceWrap');
+  if (advWrap) advWrap.style.display = 'none';
   document.getElementById('f_paymentMethod').value = 'Cash';
   document.getElementById('f_billerPassword').value = '';
   document.getElementById('f_totalDiscountPct').value = '';
@@ -3269,6 +3374,60 @@ initDashboardFilters();
 // 14. LOOKUP / EDIT BILL
 // -------------------------------------------------------------------------
 document.getElementById('lookupBtn').addEventListener('click', doLookup);
+
+// ---- Advance / Incomplete bill mode on Create Bill ----
+(function wireBillMode_() {
+  const modeEl = document.getElementById('f_billMode');
+  const wrap = document.getElementById('f_advanceWrap');
+  const advEl = document.getElementById('f_advanceAmount');
+  if (!modeEl || !wrap) return;
+  const sync = () => {
+    const isAdv = modeEl.value === 'ADVANCE';
+    wrap.style.display = isAdv ? '' : 'none';
+    if (!isAdv && advEl) advEl.value = '';
+    updateAdvancePendingHint_();
+    renderPreview();
+  };
+  modeEl.addEventListener('change', sync);
+  if (advEl) {
+    advEl.addEventListener('input', () => { updateAdvancePendingHint_(); renderPreview(); });
+  }
+})();
+
+function updateAdvancePendingHint_() {
+  const hint = document.getElementById('f_pendingHint');
+  const modeEl = document.getElementById('f_billMode');
+  if (!hint || !modeEl || modeEl.value !== 'ADVANCE') return;
+  // Approximate grand total from live preview totals already computed in DOM.
+  const totalEl = document.getElementById('totalAmount');
+  let grand = 0;
+  if (totalEl) {
+    const n = Number(String(totalEl.textContent || '').replace(/[^0-9.]/g, ''));
+    if (isFinite(n)) grand = n;
+  }
+  // Prefer more accurate live calc if available from last preview.
+  if (window.__lastPreviewGrandTotal != null) grand = window.__lastPreviewGrandTotal;
+  const adv = Number((document.getElementById('f_advanceAmount') || {}).value) || 0;
+  const pending = Math.max(0, Math.round((grand - adv) * 100) / 100);
+  hint.textContent = 'Yet to Receive (Pending Balance): ₹' + pending.toFixed(2) +
+    (grand > 0 ? '  (Grand Total ₹' + grand.toFixed(2) + ')' : '');
+}
+
+document.getElementById('refreshIncompleteBtn') && document.getElementById('refreshIncompleteBtn').addEventListener('click', () => loadIncompleteBills());
+document.getElementById('incompleteBackBtn') && document.getElementById('incompleteBackBtn').addEventListener('click', () => {
+  document.getElementById('incompleteDetailPanel').style.display = 'none';
+  document.getElementById('incompleteListWrap').style.display = '';
+  loadIncompleteBills();
+});
+document.getElementById('incompleteSearchInput') && document.getElementById('incompleteSearchInput').addEventListener('input', () => renderIncompleteBillList_(state._incompleteBills || []));
+document.getElementById('refreshCancelledBtn') && document.getElementById('refreshCancelledBtn').addEventListener('click', () => loadCancelledBills());
+document.getElementById('cancelledBackBtn') && document.getElementById('cancelledBackBtn').addEventListener('click', () => {
+  document.getElementById('cancelledDetailPanel').style.display = 'none';
+  document.getElementById('cancelledListWrap').style.display = '';
+  loadCancelledBills();
+});
+document.getElementById('cancelledSearchInput') && document.getElementById('cancelledSearchInput').addEventListener('input', () => renderCancelledBillList_(state._cancelledBills || []));
+
 document.getElementById('lookupBillId').addEventListener('keydown', e => { if (e.key === 'Enter') doLookup(); });
 
 // The search box takes EITHER a Bill ID ("12", "cbe12", "KLG-CBE-000012") OR a
@@ -3288,25 +3447,124 @@ let lookupPhoneCtx_ = null; // { phone, filter, openedBillId }
 async function doLookup() {
   const inputEl = document.getElementById('lookupBillId');
   const resultBox = document.getElementById('lookupResult');
-  if (lookupLooksLikePhone_(inputEl.value)) {
-    const phone = normalizeMobile_(inputEl.value);
+  const raw = String(inputEl.value || '').trim();
+  if (!raw) {
+    resultBox.innerHTML = '<p class="field-hint">Enter a Bill ID, phone, customer name, company, or description.</p>';
+    return;
+  }
+
+  // Pure phone number -> dedicated completed-bills list for that number.
+  if (lookupLooksLikePhone_(raw)) {
+    const phone = normalizeMobile_(raw);
     inputEl.value = phone;
     lookupPhoneCtx_ = null;
     return runPhoneBillSearch_(phone, 'all');
   }
-  // "12", "cbe12" or "KLG-CBE-000012" all find the same bill.
-  const billId = normalizeBillId_(inputEl.value);
-  if (!billId) return;
-  inputEl.value = billId;
-  // Opened from a phone list (or re-opened after saving a correction)? Keep
-  // the way back. Any other bill searched by hand starts fresh.
-  const ctx = (lookupPhoneCtx_ && lookupPhoneCtx_.openedBillId === billId) ? lookupPhoneCtx_ : null;
-  lookupPhoneCtx_ = ctx;
+
+  // Bill-ID-shaped query: try direct open first.
+  const billId = normalizeBillId_(raw);
+  const looksLikeId = /^[A-Z0-9\-]+$/i.test(raw) && /\d/.test(raw) && raw.length <= 24 && !/\s/.test(raw);
+  if (looksLikeId && billId) {
+    const ctx = (lookupPhoneCtx_ && lookupPhoneCtx_.openedBillId === billId) ? lookupPhoneCtx_ : null;
+    lookupPhoneCtx_ = ctx;
+    inputEl.value = billId;
+    resultBox.innerHTML = '<p>Searching...</p>';
+    const r = await apiGet('getBill', { billId });
+    if (r.ok) {
+      const st = String(r.bill.paymentStatus || '').trim();
+      if (st === 'Incomplete') {
+        resultBox.innerHTML = '<p class="field-hint">Bill <b>' + escapeHtml(billId) + '</b> is an <b>Incomplete</b> (advance) bill. Open it from the <b>Incomplete Bills</b> menu to collect the balance and close it. It will appear here only after closure.</p>';
+        return;
+      }
+      if (st === 'Cancelled') {
+        resultBox.innerHTML = '<p class="field-hint">Bill <b>' + escapeHtml(billId) + '</b> was <b>Cancelled</b>. Open it from the <b>Cancelled Bills</b> menu to review the reason and history.</p>';
+        return;
+      }
+      renderLookupResult(r.bill);
+      addLookupBackBar_(resultBox, ctx);
+      return;
+    }
+    // Not found as ID - fall through to multi-field search with original query.
+    inputEl.value = raw;
+  }
+
+  // Multi-field search (name / company / description / partial ID).
+  lookupPhoneCtx_ = null;
   resultBox.innerHTML = '<p>Searching...</p>';
-  const r = await apiGet('getBill', { billId });
-  if (!r.ok) { resultBox.innerHTML = `<p style="color:var(--danger);">${escapeHtml(r.error)}</p>`; addLookupBackBar_(resultBox, ctx); return; }
-  renderLookupResult(r.bill);
-  addLookupBackBar_(resultBox, ctx);
+  const sr = await apiGet('searchBills', { q: raw });
+  if (!sr.ok) {
+    const msg = /Unknown GET action/.test(sr.error || '')
+      ? 'Multi-field search needs the latest Code.gs deployment. You can still search by Bill ID or phone.'
+      : (sr.error || 'Search failed.');
+    resultBox.innerHTML = '<p style="color:var(--danger);">' + escapeHtml(msg) + '</p>';
+    return;
+  }
+  if (!sr.bills || !sr.bills.length) {
+    resultBox.innerHTML = '<p class="field-hint">No completed bills matched your search. Incomplete bills appear only in the Incomplete Bills menu until closed.</p>';
+    return;
+  }
+  if (sr.bills.length === 1) {
+    resultBox.innerHTML = '<p>Opening...</p>';
+    const br = await apiGet('getBill', { billId: sr.bills[0].billId });
+    if (br.ok) { renderLookupResult(br.bill); return; }
+  }
+  renderSearchBillList_(sr);
+}
+
+function renderSearchBillList_(sr) {
+  const resultBox = document.getElementById('lookupResult');
+  resultBox.textContent = '';
+  const bills = sr.bills || [];
+  const wrap = document.createElement('div');
+  wrap.className = 'phone-bills';
+  const head = document.createElement('div');
+  head.className = 'phone-bills-head';
+  const title = document.createElement('h3');
+  title.textContent = bills.length + (bills.length === 1 ? ' completed bill' : ' completed bills') + ' matched';
+  head.appendChild(title);
+  if (sr.truncated) {
+    const note = document.createElement('p');
+    note.className = 'phone-bills-note';
+    note.textContent = 'Showing the latest ' + bills.length + ' matches.';
+    head.appendChild(note);
+  }
+  wrap.appendChild(head);
+  const listEl = document.createElement('div');
+  listEl.className = 'phone-bills-list';
+  bills.forEach(b => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'phone-bill-row';
+    row.setAttribute('aria-label', 'Open bill ' + b.billId);
+    const when = document.createElement('span'); when.className = 'pb-when';
+    const d = document.createElement('span'); d.className = 'pb-date'; d.textContent = shortDate_(b.date) || '-';
+    const id = document.createElement('span'); id.className = 'pb-id'; id.textContent = b.billId;
+    when.append(d, id);
+    const who = document.createElement('span'); who.className = 'pb-who';
+    who.textContent = (b.customerName || '(no name)') + (b.companyName ? ' - ' + b.companyName : '');
+    if (b.description) {
+      const snip = document.createElement('span'); snip.className = 'pb-pid';
+      snip.textContent = b.description.length > 60 ? b.description.slice(0, 60) + '…' : b.description;
+      who.appendChild(snip);
+    }
+    const amt = document.createElement('span'); amt.className = 'pb-amt';
+    const money = document.createElement('span'); money.className = 'pb-money'; money.textContent = formatMoney(b.totalAmount);
+    const meta = document.createElement('span'); meta.className = 'pb-meta';
+    const bits = [];
+    if (b.paymentStatus) bits.push(b.paymentStatus);
+    if (b.closedBy) bits.push('Closed by ' + b.closedBy);
+    if (!b.editable) bits.push('Archived');
+    meta.textContent = bits.join(' · ');
+    amt.append(money, meta);
+    row.append(when, who, amt);
+    row.addEventListener('click', () => {
+      document.getElementById('lookupBillId').value = b.billId;
+      doLookup();
+    });
+    listEl.appendChild(row);
+  });
+  wrap.appendChild(listEl);
+  resultBox.appendChild(wrap);
 }
 
 function addLookupBackBar_(resultBox, ctx) {
@@ -3447,7 +3705,15 @@ function renderPhoneBillList_(r, filter) {
 
 let editRowCounter = 0;
 
-function addEditProductRow(item) {
+function addEditProductRow(item, formCtx) {
+  // formCtx: { rowsId, discountToggleId, recalc } — defaults match Find/Edit Bill.
+  formCtx = formCtx || {};
+  const rowsId = formCtx.rowsId || 'editProductRows';
+  const discToggleId = formCtx.discountToggleId || 'edit_showDiscountToggle';
+  const recalcFn = formCtx.recalc || recalcEditTotals;
+  const host = document.getElementById(rowsId);
+  if (!host) return;
+
   editRowCounter++;
   const wrap = document.createElement('div');
   wrap.className = 'product-row';
@@ -3476,7 +3742,7 @@ function addEditProductRow(item) {
     </div>
     <button class="remove-row" title="Remove">✕</button>
   `;
-  document.getElementById('editProductRows').appendChild(wrap);
+  host.appendChild(wrap);
   decorateInputs_(wrap);
 
   const priceInput = wrap.querySelector('.erow-price');
@@ -3485,7 +3751,8 @@ function addEditProductRow(item) {
   const lineTotalEl = wrap.querySelector('.line-total');
   const removeBtn = wrap.querySelector('.remove-row');
 
-  const discToggleOn = document.getElementById('edit_showDiscountToggle') && document.getElementById('edit_showDiscountToggle').classList.contains('on');
+  const discToggle = document.getElementById(discToggleId);
+  const discToggleOn = discToggle && discToggle.classList.contains('on');
   wrap.querySelector('.erow-discount-wrap').style.display = discToggleOn ? '' : 'none';
 
   function recalcRow() {
@@ -3493,12 +3760,12 @@ function addEditProductRow(item) {
     const discPct = Math.min(100, Math.max(0, Number(discountInput.value) || 0));
     const total = gross - (gross * discPct / 100);
     lineTotalEl.textContent = formatMoney(total);
-    recalcEditTotals();
+    recalcFn();
   }
   priceInput.addEventListener('input', recalcRow);
   qtyInput.addEventListener('input', recalcRow);
   discountInput.addEventListener('input', recalcRow);
-  removeBtn.addEventListener('click', () => { wrap.remove(); recalcEditTotals(); });
+  removeBtn.addEventListener('click', () => { wrap.remove(); recalcFn(); });
 
   recalcRow();
 }
@@ -3572,6 +3839,34 @@ function fitBillScale_(outerId, innerId) {
   }
 }
 
+function buildBillAdvanceHtml_(bill) {
+  if (!bill) return '';
+  const status = String(bill.paymentStatus || '').trim();
+  const advance = Number(bill.advanceAmount) || 0;
+  const pending = Number(bill.pendingAmount) || 0;
+  const closure = Number(bill.closureAmount) || 0;
+  const isIncomplete = status === 'Incomplete';
+  if (!isIncomplete && !(advance > 0)) return '';
+  let html = '<div class="bill-advance-box">';
+  html += '<div class="row"><span>Advance Received</span><span>' + formatMoney(advance) + '</span></div>';
+  if (isIncomplete) {
+    html += '<div class="row pending"><span>Pending Balance (Yet to Receive)</span><span>' + formatMoney(pending) + '</span></div>';
+    html += '<div class="row status"><span>Status</span><span>Advance Received (Incomplete)</span></div>';
+  } else if (closure > 0) {
+    html += '<div class="row"><span>Balance Collected on Closure</span><span>' + formatMoney(closure) + '</span></div>';
+    if (bill.closedBy) html += '<div class="row status"><span>Closed by</span><span>' + escapeHtml(String(bill.closedBy)) + '</span></div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function buildBillDescriptionHtml_(billOrText) {
+  const desc = typeof billOrText === 'string' ? billOrText : String((billOrText && billOrText.description) || '');
+  const v = vLine_(desc);
+  if (!v) return '';
+  return '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escapeHtml(v) + '</div>';
+}
+
 function renderLookupBillPaper(bill) {
   const s = state.settings || {};
   const taxOverride = bill.taxOverride === 'TRUE';
@@ -3595,8 +3890,10 @@ function renderLookupBillPaper(bill) {
         address: bill.address || '',
         deliveryAddress: bill.deliveryAddress || ''
       })}
+      ${buildBillDescriptionHtml_(bill)}
       ${buildBillItemsTableHtml(totals)}
       ${totalsHtml}
+      ${buildBillAdvanceHtml_(bill)}
       ${footHtml}
     </div>
   `;
@@ -3647,6 +3944,7 @@ function renderLookupResult(bill) {
         ${gateCredsHtml}
 
         <div class="form-grid" style="margin-top:12px;">
+          <div class="field span-2"><label>Description</label><textarea id="edit_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
           <div class="field"><label>Customer Name</label><input id="edit_customerName" type="text" value="${escapeHtml(bill.customerName || '')}"></div>
           <div class="field"><label>Phone Number</label><input id="edit_phone" type="tel" value="${escapeHtml(normalizeMobile_(bill.phone) || '')}"></div>
           <div class="field"><label>Email</label><input id="edit_email" type="email" value="${escapeHtml(bill.email || '')}"></div>
@@ -3752,22 +4050,7 @@ function renderLookupResult(bill) {
   if (!isEditable) {
     document.getElementById('lookupDownloadPdfBtn').addEventListener('click', () => window.print());
     document.getElementById('lookupShareBtn').addEventListener('click', () => {
-      openShareModal(bill.billId, 'Share Bill ' + bill.billId, {
-        customerName: bill.customerName,
-        date: formatBillDate(bill.date),
-        items: (bill.items || []).map(i => ({ name: i.name, price: Number(i.price), qty: Number(i.qty), discountPercent: Number(i.discountPercent) || 0 })),
-        totalDiscountPct: Number(bill.discountPercent) || 0,
-        taxOverride: bill.taxOverride === 'TRUE',
-        paymentMethod: bill.paymentMethod,
-        phone: bill.phone,
-        email: bill.email,
-        customerId: bill.customerId,
-        address: bill.address,
-        companyName: bill.companyName,
-        customerGstin: bill.customerGstin,
-        billerName: bill.billerName,
-        bankOverride: bill.bankOverride === 'TRUE' ? true : (bill.bankOverride === 'FALSE' ? false : undefined)
-      });
+      openShareModal(bill.billId, 'Share Bill ' + bill.billId, shareDataFromBill_(bill));
     });
     return; // no edit form was rendered, so nothing else below applies
   }
@@ -3814,23 +4097,7 @@ function renderLookupResult(bill) {
   });
 
   document.getElementById('lookupShareBtn').addEventListener('click', () => {
-    const shareItems = (bill.items || []).map(i => ({ name: i.name, price: Number(i.price), qty: Number(i.qty), discountPercent: Number(i.discountPercent) || 0 }));
-    openShareModal(bill.billId, 'Share Bill ' + bill.billId, {
-      customerName: bill.customerName,
-      date: formatBillDate(bill.date),
-      items: shareItems,
-      totalDiscountPct: Number(bill.discountPercent) || 0,
-      taxOverride: bill.taxOverride === 'TRUE',
-      paymentMethod: bill.paymentMethod,
-      phone: bill.phone,
-      email: bill.email,
-      customerId: bill.customerId,
-      address: bill.address,
-      companyName: bill.companyName,
-      customerGstin: bill.customerGstin,
-      billerName: bill.billerName,
-      bankOverride: bill.bankOverride === 'TRUE' ? true : (bill.bankOverride === 'FALSE' ? false : undefined)
-    });
+    openShareModal(bill.billId, 'Share Bill ' + bill.billId, shareDataFromBill_(bill));
   });
 
   document.getElementById('saveEditBtn').addEventListener('click', async () => {
@@ -3901,6 +4168,7 @@ function renderLookupResult(bill) {
         billId: bill.billId,
         versionNote: noteRes.value,
         fields: {
+          description: vMulti_((document.getElementById('edit_description') || { value: '' }).value),
           customerName: vLine_(val('edit_customerName')),
           phone: val('edit_phone').trim(),
           email: vLine_(val('edit_email')),
@@ -4435,6 +4703,7 @@ function renderBillerTable() {
       <td><button class="toggle ${b.canAccessStockEdit ? 'on' : ''}" data-id="${b.billerId}" data-action="access" data-field="canAccessStockEdit" title="Can add / edit stock quantities"></button></td>
       <td><button class="toggle ${b.canAccessReportDownload ? 'on' : ''}" data-id="${b.billerId}" data-action="access" data-field="canAccessReportDownload" title="Can download Reports as Excel"></button></td>
       <td><button class="toggle ${b.canAccessLetterpad ? 'on' : ''}" data-id="${b.billerId}" data-action="access" data-field="canAccessLetterpad" title="Can open the Letterpad menu (type + print only, nothing is saved)"></button></td>
+      <td><button class="toggle ${b.canAccessIncompleteBills !== false ? 'on' : ''}" data-id="${b.billerId}" data-action="access" data-field="canAccessIncompleteBills" title="Can view and close Incomplete (advance) bills"></button></td>
       <td class="row-actions">
         <button class="icon-btn icon-btn-edit" data-id="${b.billerId}" data-action="edit" title="Edit ${escapeHtml(b.name)}" aria-label="Edit">&#9998;</button>
         <button class="icon-btn icon-btn-danger" data-id="${b.billerId}" data-action="delete" title="Delete ${escapeHtml(b.name)}" aria-label="Delete">&#128465;</button>
@@ -5156,6 +5425,16 @@ const REPORT_CONFIGS = {
       { key: 'versionNote',      label: 'Version Note',        type: 'text',   visible: false },
       { key: 'showTaxOverride',  label: 'Tax Shown Override',  type: 'text',   visible: false },
       { key: 'showBankOverride', label: 'Bank Shown Override', type: 'text',   visible: false },
+      { key: 'description',      label: 'Description',         type: 'text',   visible: true },
+      { key: 'advanceAmount',    label: 'Advance Received',    type: 'number', visible: true, format: 'money', dedupeBy: 'billId' },
+      { key: 'advanceReceivedAt',label: 'Advance Date & Time', type: 'text',   visible: false },
+      { key: 'advanceReceivedBy',label: 'Advance Collected By',type: 'text',   visible: false },
+      { key: 'closureAmount',    label: 'Closure Amount',      type: 'number', visible: true, format: 'money', dedupeBy: 'billId' },
+      { key: 'closedAt',         label: 'Closure Date & Time', type: 'text',   visible: true },
+      { key: 'closedBy',         label: 'Closed By',           type: 'text',   visible: true },
+      { key: 'closurePaymentMethod', label: 'Closure Payment Method', type: 'text', visible: false, format: 'chip' },
+      { key: 'pendingAmount',    label: 'Pending Balance',     type: 'number', visible: true, format: 'money', dedupeBy: 'billId' },
+      { key: 'auditSummary',     label: 'Full Action History', type: 'text',   visible: false },
       { key: 'isFirstLineOfBill',label: 'First Line Of Bill',  type: 'text',   visible: false },
       { key: 'source',           label: 'Source Spreadsheet',  type: 'text',   visible: false }
     ]
@@ -5992,6 +6271,10 @@ function buildReceiptModel_(billId, sd) {
     address: vLine_(sd.address || ''),
     billerName: vLine_(sd.billerName || ''),
     paymentLabel: paymentMethodLabel(sd.paymentMethod),
+    paymentStatus: String(sd.paymentStatus || '').trim(),
+    advanceAmount: Number(sd.advanceAmount) || 0,
+    pendingAmount: Number(sd.pendingAmount) || 0,
+    description: vLine_(sd.description || ''),
     showBank,
     logo: /^https?:\/\//i.test(logo) ? logo : '',
     printedAt: shortDate_(now.year + '-' + now.month + '-' + now.day) + ', ' + ((h % 12) || 12) + ':' + now.minute + ' ' + ampm
@@ -6023,7 +6306,7 @@ function buildReceiptDocHtml_(m, sizeKey, opts) {
   if (sizeKey !== 58 && s.Website) head += `<div class="c">${e(s.Website)}</div>`;
   if (s.GSTNumber) head += `<div class="c b">GSTIN: ${e(s.GSTNumber)}</div>`;
 
-  const docTitle = 'INVOICE';
+  const docTitle = (m.paymentStatus === 'Incomplete') ? 'ADVANCE INVOICE' : 'INVOICE';
 
   // ---- Bill + customer details (label : value rows) ----------------------
   const kv = (k, v) => `<div class="k">${k}</div><div class="colon">:</div><div class="v">${v}</div>`;
@@ -6081,6 +6364,12 @@ function buildReceiptDocHtml_(m, sizeKey, opts) {
 
   // ---- Footer -------------------------------------------------------------
   let foot = row('Paid by', e(m.paymentLabel));
+  if (m.paymentStatus === 'Incomplete') {
+    foot += row('Status', 'ADVANCE / INCOMPLETE');
+    foot += row('Advance recd', rcptMoney_(m.advanceAmount));
+    foot += row('Pending bal', rcptMoney_(m.pendingAmount));
+  }
+  if (m.description) foot += row('Note', e(m.description));
   if (m.billerName) foot += row('Billed by', e(m.billerName));
   let bank = '';
   if (sizeKey !== 58 && m.showBank) {
@@ -6317,10 +6606,75 @@ function buildShareMessageText(billId, d) {
   const discountBlock = discountLines.length ? `\n${discountLines.join('\n')}\nNet Amount: ₹${totals.netAmount.toFixed(2)}\n` : '';
   const taxLine = totals.tax.showTaxSection ? `Tax Total: ₹${totals.tax.taxTotal.toFixed(2)}\n` : '';
   const company = (state.settings && state.settings.CompanyName) || 'us';
-  return `Hello ${d.customerName || 'Customer'},\n\nHere is your invoice from ${company}:\n\n` +
-    `Bill ID: ${billId}\nDate: ${billDisplayDate_(d.date)}\n\nItems:\n${itemLines}\n${discountBlock}${taxLine}\n` +
-    `Grand Total: ${formatMoney(totals.grandTotal)}\nPayment Method: ${paymentMethodLabel(d.paymentMethod)}\n\n` +
+  const status = String(d.paymentStatus || '').trim();
+  const isIncomplete = status === 'Incomplete';
+  const advance = Number(d.advanceAmount) || 0;
+  const pending = Number(d.pendingAmount) || 0;
+  const grand = (d.grandTotal != null && isFinite(Number(d.grandTotal))) ? Number(d.grandTotal) : totals.grandTotal;
+  let statusBlock = '';
+  if (isIncomplete) {
+    statusBlock =
+      `\nStatus: ADVANCE RECEIVED (INCOMPLETE BILL)` +
+      `\nAdvance Received: ${formatMoney(advance)}` +
+      `\nPending Balance (Yet to Receive): ${formatMoney(pending)}` +
+      `\n`;
+  } else if (advance > 0) {
+    statusBlock =
+      `\nAdvance Received earlier: ${formatMoney(advance)}` +
+      ((Number(d.closureAmount) || 0) > 0 ? `\nBalance collected on closure: ${formatMoney(d.closureAmount)}` : '') +
+      `\n`;
+  }
+  const descBlock = vLine_(d.description || '') ? `\nDescription: ${vLine_(d.description)}\n` : '';
+  const intro = isIncomplete
+    ? `Hello ${d.customerName || 'Customer'},\n\nHere is your *advance / incomplete* invoice from ${company}. Part payment has been received; the balance is still pending:\n\n`
+    : `Hello ${d.customerName || 'Customer'},\n\nHere is your invoice from ${company}:\n\n`;
+  return intro +
+    `Bill ID: ${billId}\nDate: ${billDisplayDate_(d.date)}${descBlock}\nItems:\n${itemLines}\n${discountBlock}${taxLine}\n` +
+    `Grand Total: ${formatMoney(grand)}\nPayment Method: ${paymentMethodLabel(d.paymentMethod)}${statusBlock}\n` +
+    (isIncomplete
+      ? `Please pay the pending balance of ${formatMoney(pending)} to complete this bill.\n\n`
+      : '') +
     `Thank you for your business!` + (state.settings && state.settings.Phone ? `\nFor any help, call us at ${prettyPhone_(state.settings.Phone)}.` : '');
+}
+
+/** Build shareData object from a full apiGetBill bill (for Incomplete / Find-Edit share). */
+function shareDataFromBill_(bill) {
+  return {
+    customerName: bill.customerName,
+    date: formatBillDate(bill.date),
+    items: (bill.items || []).map(i => ({
+      name: i.name,
+      price: Number(i.price),
+      qty: Number(i.qty),
+      discountPercent: Number(i.discountPercent) || 0
+    })),
+    totalDiscountPct: Number(bill.discountPercent) || 0,
+    taxOverride: bill.taxOverride === 'TRUE' || bill.taxOverride === true,
+    paymentMethod: bill.paymentMethod,
+    paymentStatus: bill.paymentStatus,
+    advanceAmount: Number(bill.advanceAmount) || 0,
+    pendingAmount: Number(bill.pendingAmount) || 0,
+    closureAmount: Number(bill.closureAmount) || 0,
+    grandTotal: bill.grandTotal != null ? Number(bill.grandTotal) : undefined,
+    description: bill.description || '',
+    phone: bill.phone,
+    email: bill.email,
+    customerId: bill.customerId,
+    address: bill.address,
+    companyName: bill.companyName,
+    customerGstin: bill.customerGstin,
+    billerName: bill.billerName,
+    bankOverride: bill.bankOverride === 'TRUE' ? true : (bill.bankOverride === 'FALSE' ? false : undefined)
+  };
+}
+
+/** Point A4 print/PDF at an accurate paper for this bill (incl. advance block). */
+function prepareSharePrintSnapshot_(bill) {
+  const html = renderLookupBillPaper(bill);
+  // renderLookupBillPaper wraps in #lookupBillPaper; for share print we use printSnapshot.
+  const inner = html.replace('id="lookupBillPaper"', 'id="printSnapshotInner"');
+  document.getElementById('printSnapshot').innerHTML = inner;
+  document.body.setAttribute('data-print-target', 'printSnapshot');
 }
 
 document.getElementById('share_send').addEventListener('click', async () => {
@@ -6662,6 +7016,746 @@ const lpState = {
 // -------------------------------------------------------------------------
 // 19a. SET-UP  (runs once, the first time the Letterpad menu is opened)
 // -------------------------------------------------------------------------
+
+// =========================================================================
+// INCOMPLETE BILLS (Advance received, awaiting closure)
+// =========================================================================
+state._incompleteBills = [];
+
+async function loadIncompleteBills() {
+  const list = document.getElementById('incompleteList');
+  const empty = document.getElementById('incompleteEmptyHint');
+  if (!list) return;
+  list.innerHTML = '<p class="field-hint">Loading incomplete bills…</p>';
+  if (empty) empty.style.display = 'none';
+  try {
+    const r = await apiGet('getIncompleteBills');
+    if (!r.ok) {
+      const msg = /Unknown GET action/.test(r.error || '')
+        ? 'Incomplete Bills needs the latest Code.gs deployment.'
+        : (r.error || 'Could not load incomplete bills.');
+      list.innerHTML = '<p style="color:var(--danger);">' + escapeHtml(msg) + '</p>';
+      updateIncompleteBadge_(0);
+      return;
+    }
+    state._incompleteBills = r.bills || [];
+    updateIncompleteBadge_(state._incompleteBills.length);
+    renderIncompleteBillList_(state._incompleteBills);
+  } catch (e) {
+    list.innerHTML = '<p style="color:var(--danger);">Network error loading incomplete bills.</p>';
+  }
+}
+
+function updateIncompleteBadge_(n) {
+  const badge = document.getElementById('incompleteNavBadge');
+  if (!badge) return;
+  if (n > 0) {
+    badge.textContent = String(n);
+    badge.style.display = '';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+async function loadCancelledBills() {
+  const list = document.getElementById('cancelledList');
+  const empty = document.getElementById('cancelledEmptyHint');
+  if (!list) return;
+  list.innerHTML = '<p class="field-hint">Loading cancelled bills…</p>';
+  if (empty) empty.style.display = 'none';
+  try {
+    const r = await apiGet('getCancelledBills');
+    if (!r.ok) {
+      list.innerHTML = '<p style="color:var(--danger);">' + escapeHtml(r.error || 'Failed to load') + '</p>';
+      updateCancelledBadge_(0);
+      return;
+    }
+    state._cancelledBills = r.bills || [];
+    updateCancelledBadge_(state._cancelledBills.length);
+    renderCancelledBillList_(state._cancelledBills);
+  } catch (e) {
+    list.innerHTML = '<p style="color:var(--danger);">Network error loading cancelled bills.</p>';
+    updateCancelledBadge_(0);
+  }
+}
+
+function updateCancelledBadge_(n) {
+  const badge = document.getElementById('cancelledNavBadge');
+  if (!badge) return;
+  const count = Number(n) || 0;
+  badge.textContent = String(count);
+  badge.style.display = count > 0 ? '' : 'none';
+}
+
+function renderCancelledBillList_(bills) {
+  const list = document.getElementById('cancelledList');
+  const empty = document.getElementById('cancelledEmptyHint');
+  if (!list) return;
+  list.innerHTML = '';
+  const q = vLine_((document.getElementById('cancelledSearchInput') || {}).value || '').toLowerCase();
+  let rows = bills || [];
+  if (q) {
+    rows = rows.filter(b => {
+      const hay = [b.billId, b.phone, b.customerName, b.companyName, b.description, b.versionNote, b.updatedBy]
+        .map(x => String(x || '').toLowerCase()).join(' ');
+      return hay.indexOf(q) >= 0;
+    });
+  }
+  if (!rows.length) {
+    if (empty) empty.style.display = '';
+    return;
+  }
+  if (empty) empty.style.display = 'none';
+  const wrap = document.createElement('div');
+  wrap.className = 'phone-bills-list';
+  const listEl = document.createElement('div');
+  rows.forEach(b => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'phone-bill-row';
+    const when = document.createElement('span'); when.className = 'pb-when';
+    const d = document.createElement('span'); d.className = 'pb-date'; d.textContent = shortDate_(b.date) || '-';
+    const id = document.createElement('span'); id.className = 'pb-id'; id.textContent = b.billId;
+    when.append(d, id);
+    if (b.updatedBy) {
+      const by = document.createElement('span'); by.className = 'pb-meta'; by.textContent = 'Cancelled by ' + b.updatedBy;
+      when.appendChild(by);
+    }
+    const who = document.createElement('span'); who.className = 'pb-who';
+    who.textContent = (b.customerName || '(no name)') + (b.customerId ? ' (' + b.customerId + ')' : '');
+    if (b.phone) {
+      const ph = document.createElement('span'); ph.className = 'pb-pid'; ph.textContent = b.phone;
+      who.appendChild(ph);
+    }
+    const reason = String(b.versionNote || '');
+    if (reason) {
+      const sn = document.createElement('span'); sn.className = 'pb-pid';
+      sn.textContent = reason.length > 90 ? reason.slice(0, 90) + '…' : reason;
+      who.appendChild(sn);
+    }
+    const amt = document.createElement('span'); amt.className = 'pb-amt';
+    const total = document.createElement('span'); total.className = 'pb-money'; total.textContent = 'Total: ' + formatMoney(b.grandTotal != null ? b.grandTotal : b.netAmount);
+    const adv = document.createElement('span'); adv.className = 'pb-meta';
+    adv.textContent = 'Advance was: ' + formatMoney(b.advanceAmount || 0);
+    amt.append(total, adv);
+    row.append(when, who, amt);
+    row.addEventListener('click', () => openCancelledBillDetail(b.billId));
+    listEl.appendChild(row);
+  });
+  wrap.appendChild(listEl);
+  list.appendChild(wrap);
+}
+
+async function openCancelledBillDetail(billId) {
+  document.getElementById('cancelledListWrap').style.display = 'none';
+  const panel = document.getElementById('cancelledDetailPanel');
+  const body = document.getElementById('cancelledDetailBody');
+  panel.style.display = '';
+  body.innerHTML = '<p class="field-hint">Loading…</p>';
+  const r = await apiGet('getBill', { billId });
+  if (!r.ok) {
+    body.innerHTML = '<p style="color:var(--danger);">' + escapeHtml(r.error || 'Not found') + '</p>';
+    return;
+  }
+  const bill = r.bill;
+  if (String(bill.paymentStatus) !== 'Cancelled') {
+    body.innerHTML = '<p class="field-hint">This bill is not cancelled (status: ' + escapeHtml(String(bill.paymentStatus || '')) + ').</p>';
+    return;
+  }
+  const hist = (bill.actionHistory || []).map(e =>
+    '<li><b>' + escapeHtml(e.action || '') + '</b> — ' + escapeHtml(e.byLabel || e.byName || '') +
+    (e.at ? ' <span class="field-hint">(' + escapeHtml(String(e.at)) + ')</span>' : '') +
+    (e.note ? '<div class="field-hint">' + escapeHtml(e.note) + '</div>' : '') + '</li>'
+  ).join('');
+  body.innerHTML = `
+    <div class="panel">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;">
+        <div>
+          <h3 style="margin:0 0 6px;">&#128683; Cancelled Bill <span style="color:var(--danger);">${escapeHtml(bill.billId)}</span></h3>
+          <div class="field-hint">Date: <b>${escapeHtml(formatBillDate(bill.date))}</b> · Customer: <b>${escapeHtml(bill.customerName || '')}</b>
+            ${bill.customerId ? '(' + escapeHtml(bill.customerId) + ')' : ''} · Phone: <b>${escapeHtml(bill.phone || '')}</b></div>
+          <div class="field-hint">Originally billed by: ${escapeHtml(bill.billerName || '')}</div>
+        </div>
+        <div style="text-align:right;">
+          <div><span class="badge cancelled">Cancelled</span></div>
+          <div class="field-hint" style="margin-top:6px;">Advance was: <b>${formatMoney(bill.advanceAmount || 0)}</b></div>
+          <div class="field-hint">Grand Total was: <b>${formatMoney(bill.grandTotal != null ? bill.grandTotal : bill.totalAmount)}</b></div>
+        </div>
+      </div>
+      ${bill.versionNote ? '<div style="margin-top:12px;padding:10px 12px;background:#fff5f5;border:1px solid #f0c2c2;border-radius:8px;"><b>Cancellation note</b><div class="field-hint" style="margin-top:4px;">' + escapeHtml(bill.versionNote) + '</div></div>' : ''}
+      ${hist ? '<div style="margin-top:12px;"><h4 style="margin:0 0 4px;">Action History</h4><ul class="incomplete-history">' + hist + '</ul></div>' : ''}
+    </div>
+    <div class="panel" style="margin-top:14px;">
+      <h3>Bill Snapshot</h3>
+      <p class="field-hint" style="margin:-4px 0 12px;">Read-only record of what was on the bill when it was cancelled.</p>
+      <div class="bill-scale-outer" id="cancelledBillScaleOuter">${renderLookupBillPaper(bill)}</div>
+    </div>`;
+  const outer = document.getElementById('cancelledBillScaleOuter');
+  if (outer) {
+    const paper = outer.querySelector('.bill-paper');
+    if (paper) paper.id = 'cancelledBillPaper';
+    fitBillScale_('cancelledBillScaleOuter', 'cancelledBillPaper');
+  }
+}
+
+
+
+function renderIncompleteBillList_(bills) {
+  const list = document.getElementById('incompleteList');
+  const empty = document.getElementById('incompleteEmptyHint');
+  if (!list) return;
+  const q = String((document.getElementById('incompleteSearchInput') || {}).value || '').trim().toLowerCase();
+  const filtered = !q ? bills : bills.filter(b => {
+    const hay = [b.billId, b.phone, b.customerName, b.companyName, b.description].map(x => String(x || '').toLowerCase()).join(' ');
+    return hay.indexOf(q) !== -1;
+  });
+  list.textContent = '';
+  if (!filtered.length) {
+    if (empty) {
+      empty.style.display = '';
+      empty.textContent = bills.length ? 'No incomplete bills match your filter.' : 'No incomplete bills right now.';
+    }
+    return;
+  }
+  if (empty) empty.style.display = 'none';
+  const wrap = document.createElement('div');
+  wrap.className = 'phone-bills';
+  const listEl = document.createElement('div');
+  listEl.className = 'phone-bills-list';
+  filtered.forEach(b => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'phone-bill-row';
+    const when = document.createElement('span'); when.className = 'pb-when';
+    const d = document.createElement('span'); d.className = 'pb-date'; d.textContent = shortDate_(b.date) || '-';
+    const id = document.createElement('span'); id.className = 'pb-id'; id.textContent = b.billId;
+    when.append(d, id);
+    if (b.billerName) {
+      const by = document.createElement('span'); by.className = 'pb-meta'; by.textContent = 'Created by ' + b.billerName;
+      when.appendChild(by);
+    }
+    const who = document.createElement('span'); who.className = 'pb-who';
+    who.textContent = (b.customerName || '(no name)') + (b.customerId ? ' (' + b.customerId + ')' : '');
+    if (b.phone) {
+      const ph = document.createElement('span'); ph.className = 'pb-pid'; ph.textContent = b.phone;
+      who.appendChild(ph);
+    }
+    if (b.description) {
+      const sn = document.createElement('span'); sn.className = 'pb-pid';
+      sn.textContent = b.description.length > 70 ? b.description.slice(0, 70) + '…' : b.description;
+      who.appendChild(sn);
+    }
+    const amt = document.createElement('span'); amt.className = 'pb-amt';
+    const total = document.createElement('span'); total.className = 'pb-money'; total.textContent = 'Total: ' + formatMoney(b.grandTotal != null ? b.grandTotal : b.netAmount);
+    const rec = document.createElement('span'); rec.className = 'pb-meta'; rec.style.color = 'var(--success)';
+    rec.textContent = 'Received: ' + formatMoney(b.advanceAmount || 0);
+    const pend = document.createElement('span'); pend.className = 'pb-money'; pend.style.color = 'var(--warn)';
+    pend.textContent = 'Yet to Receive: ' + formatMoney(b.pendingAmount || 0);
+    amt.append(total, rec, pend);
+    row.append(when, who, amt);
+    row.addEventListener('click', () => openIncompleteBillDetail(b.billId));
+    listEl.appendChild(row);
+  });
+  wrap.appendChild(listEl);
+  list.appendChild(wrap);
+}
+
+async function openIncompleteBillDetail(billId) {
+  document.getElementById('incompleteListWrap').style.display = 'none';
+  const panel = document.getElementById('incompleteDetailPanel');
+  const body = document.getElementById('incompleteDetailBody');
+  panel.style.display = '';
+  body.innerHTML = '<p class="field-hint">Loading bill…</p>';
+  const r = await apiGet('getBill', { billId });
+  if (!r.ok) {
+    body.innerHTML = '<p style="color:var(--danger);">' + escapeHtml(r.error || 'Bill not found') + '</p>';
+    return;
+  }
+  const bill = r.bill;
+  if (String(bill.paymentStatus) !== 'Incomplete') {
+    body.innerHTML = '<p class="field-hint">This bill is no longer incomplete (status: ' + escapeHtml(String(bill.paymentStatus || '')) + ').</p>';
+    return;
+  }
+
+  state._incompleteOpenBill = bill;
+  const isBillerEditor = state.session.role === 'biller';
+  const isEditable = bill.editable !== false;
+  const canEditTax = isBillerEditor ? (!!state.session.canAccessTax && state.settings.ShowTaxOnBill !== false) : (state.settings.ShowTaxOnBill !== false);
+  const canEditBank = isBillerEditor ? (!!state.session.canAccessBank && state.settings.ShowBankDetails !== false) : (state.settings.ShowBankDetails !== false);
+  const canEditDiscount = isBillerEditor ? (!!state.session.canAccessDiscount && state.settings.ShowDiscountOption !== false) : (state.settings.ShowDiscountOption !== false);
+  const closerLabel = isBillerEditor
+    ? ('Biller: ' + state.session.billerName + ' (' + state.session.billerId + ')')
+    : 'Super Admin';
+  const hist = (bill.actionHistory || []).map(e =>
+    '<li><b>' + escapeHtml(e.action || '') + '</b> — ' + escapeHtml(e.byLabel || e.byName || '') +
+    (e.at ? ' <span class="field-hint">(' + escapeHtml(String(e.at)) + ')</span>' : '') +
+    (e.note ? '<div class="field-hint">' + escapeHtml(e.note) + '</div>' : '') + '</li>'
+  ).join('');
+
+  const editorLabel = isBillerEditor
+    ? 'Editing as <b>' + escapeHtml(state.session.billerName) + '</b> (' + escapeHtml(state.session.billerId) + ') — no extra login needed.'
+    : 'Every change is recorded with the reason you give below.';
+
+  body.innerHTML = `
+    <div class="panel">
+      <div class="lookup-bill-head" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0 0 6px;">&#9203; Incomplete Bill <span style="color:var(--primary);">${escapeHtml(bill.billId)}</span></h3>
+          <div class="field-hint">Date: <b>${escapeHtml(formatBillDate(bill.date))}</b> · Customer: <b>${escapeHtml(bill.customerName || '')}</b>
+            ${bill.customerId ? '(' + escapeHtml(bill.customerId) + ')' : ''} · Phone: <b>${escapeHtml(bill.phone || '')}</b></div>
+          <div class="field-hint">Created: ${escapeHtml(String(bill.createdAt || ''))} · Billed by: ${escapeHtml(bill.billerName || '')}</div>
+        </div>
+        <div style="text-align:right;">
+          <div><span class="badge pending">Advance Received (Incomplete)</span></div>
+          <div class="field-hint" style="margin-top:6px;">Advance: <b style="color:var(--success)">${formatMoney(bill.advanceAmount || 0)}</b></div>
+          <div class="field-hint">Pending: <b style="color:var(--warn)">${formatMoney(bill.pendingAmount || 0)}</b></div>
+          <div class="field-hint">Grand Total: <b>${formatMoney(bill.grandTotal != null ? bill.grandTotal : bill.totalAmount)}</b></div>
+        </div>
+      </div>
+      ${hist ? '<div style="margin-top:8px;"><h4 style="margin:0 0 4px;">Action History</h4><ul class="incomplete-history">' + hist + '</ul></div>' : ''}
+    </div>
+
+    <div class="panel" style="margin-top:14px;">
+      <h3>Bill Preview</h3>
+      <p class="field-hint" style="margin:-4px 0 12px;">Exact A4 layout — print, PDF and email use this same design, including advance &amp; pending.</p>
+      <div class="bill-scale-outer" id="incBillScaleOuter">${renderLookupBillPaper(Object.assign({}, bill, { /* id inside paper */ }))}</div>
+    </div>
+
+    ${isEditable ? `
+    <div class="panel superadmin-gate" style="margin-top:14px;">
+      <h4>&#9999;&#65039; Edit Incomplete Bill</h4>
+      <p class="field-hint" style="margin:-4px 0 10px;">${editorLabel}</p>
+      <p class="field-hint" style="margin:0 0 12px;background:var(--warn-soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;">
+        <b>This does not close the bill.</b> Advance already received stays locked. Pending balance updates automatically if the grand total changes. Use the closure panel below only when the final balance is collected.
+      </p>
+      <div class="form-grid">
+        <div class="field span-2"><label>Description</label><textarea id="inc_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
+        <div class="field"><label>Customer Name</label><input id="inc_customerName" type="text" value="${escapeHtml(bill.customerName || '')}"></div>
+        <div class="field"><label>Phone Number</label><input id="inc_phone" type="tel" inputmode="numeric" value="${escapeHtml(bill.phone || '')}"></div>
+        <div class="field"><label>Email</label><input id="inc_email" type="email" value="${escapeHtml(bill.email || '')}"></div>
+        <div class="field"><label>Company Name <span class="opt">(optional)</span></label><input id="inc_companyName" type="text" value="${escapeHtml(bill.companyName || '')}"></div>
+        <div class="field"><label>Customer GSTIN <span class="opt">(optional)</span></label><input id="inc_customerGstin" type="text" value="${escapeHtml(bill.customerGstin || '')}"></div>
+        <div class="field"><label>Payment Method</label>
+          <select id="inc_paymentMethod">
+            <option value="Cash" ${bill.paymentMethod === 'Cash' ? 'selected' : ''}>Cash in Hand</option>
+            <option value="Bank" ${bill.paymentMethod === 'Bank' ? 'selected' : ''}>Bank Transaction</option>
+          </select>
+        </div>
+        <div class="field span-2"><label>Address</label><textarea id="inc_address" rows="2">${escapeHtml(bill.address || '')}</textarea></div>
+        <div class="field span-2"><label>Delivery Address</label><textarea id="inc_deliveryAddress" rows="2">${escapeHtml(bill.deliveryAddress || '')}</textarea></div>
+        <div class="field" id="incTaxToggleField" style="display:${canEditTax ? '' : 'none'};">
+          <label>Apply Tax to This Bill?</label>
+          <div class="toggle-row">
+            <button type="button" class="toggle" id="inc_showTaxToggle"></button>
+            <span class="toggle-row-label" id="inc_showTaxLabel">Hidden</span>
+          </div>
+        </div>
+        <div class="field" id="incBankToggleField" style="display:${canEditBank ? '' : 'none'};">
+          <label>Show Bank Details on This Bill</label>
+          <div class="toggle-row">
+            <button type="button" class="toggle" id="inc_showBankToggle"></button>
+            <span class="toggle-row-label" id="inc_showBankLabel">Shown</span>
+          </div>
+        </div>
+        <div class="field" id="incDiscountToggleField" style="display:${canEditDiscount ? '' : 'none'};">
+          <label>Apply Discount?</label>
+          <div class="toggle-row">
+            <button type="button" class="toggle" id="inc_showDiscountToggle"></button>
+            <span class="toggle-row-label" id="inc_showDiscountLabel">Hidden</span>
+          </div>
+        </div>
+        <div class="field" id="inc_totalDiscountWrap" style="display:none;">
+          <label>Additional Discount on Whole Bill (%)</label>
+          <input id="inc_totalDiscountPct" type="number" min="0" max="100" step="0.01" value="${Number(bill.discountPercent) || ''}">
+        </div>
+      </div>
+
+      <h4 style="margin:16px 0 8px;">Products</h4>
+      <div id="incEditProductRows"></div>
+      <div class="add-product-bar" style="margin-top:8px;">
+        <button type="button" id="incAddEditRowBtn" class="btn btn-outline btn-sm">+ Add Product Row</button>
+      </div>
+      <div class="totals-strip" style="margin-top:10px;">
+        <div class="t-item"><div class="t-label">Total Qty</div><div class="t-value" id="incEditTotalQty">0</div></div>
+        <div class="t-item"><div class="t-label">Grand Total</div><div class="t-value" id="incEditTotalAmount">&#8377;0.00</div></div>
+        <div class="t-item"><div class="t-label">Advance (locked)</div><div class="t-value" style="color:var(--success)">${formatMoney(bill.advanceAmount || 0)}</div></div>
+        <div class="t-item"><div class="t-label">Pending (auto)</div><div class="t-value" id="incEditPendingAmount" style="color:var(--warn)">${formatMoney(bill.pendingAmount || 0)}</div></div>
+      </div>
+
+      <div class="field" style="margin-top:14px;">
+        <label>Reason for this correction <span style="color:var(--danger)">*</span></label>
+        <textarea id="inc_note" rows="2" placeholder="Required — e.g. corrected quantity / updated delivery address"></textarea>
+        <div class="field-hint">Saved in the audit trail. The bill stays Incomplete until you close it below.</div>
+      </div>
+      <button type="button" class="btn btn-primary" id="incSaveEditBtn" style="margin-top:10px;">Save Correction (keep Incomplete)</button>
+      <div id="incEditStatus" class="biller-status"></div>
+    </div>` : `
+    <div class="panel superadmin-gate" style="margin-top:14px;">
+      <h4>&#128274; Read-Only</h4>
+      <p class="field-hint" style="margin:0;">This incomplete bill is in an archived database and cannot be edited or closed here.</p>
+    </div>`}
+
+    <div class="panel superadmin-gate" style="margin-top:14px;${isEditable ? '' : 'opacity:.7;pointer-events:none;'}">
+      <h4>&#9989; Close &amp; Complete Bill</h4>
+      <p class="field-hint" style="margin:-4px 0 12px;">Only when the final balance is collected. Closing as: <b>${escapeHtml(closerLabel)}</b></p>
+      <div class="form-grid">
+        <div class="field"><label>Yet to Receive (Expected Balance)</label>
+          <input type="text" id="inc_expectedPendingDisplay" disabled value="${formatMoney(bill.pendingAmount || 0)}"></div>
+        <div class="field"><label>Final Amount Received (₹) <span style="color:var(--danger)">*</span></label>
+          <input id="close_receivedAmount" type="number" min="0" step="0.01" value="${Number(bill.pendingAmount || 0)}"></div>
+        <div class="field"><label>Payment Method for Balance</label>
+          <select id="close_paymentMethod"><option value="Cash">Cash in Hand</option><option value="Bank">Bank Transaction</option></select></div>
+        <div class="field span-2"><label>Closure Note <span class="opt">(optional)</span></label>
+          <textarea id="close_note" rows="2" placeholder="Optional remarks"></textarea></div>
+      </div>
+      <button type="button" class="btn btn-primary" id="confirmCloseBillBtn">Confirm &amp; Close Bill</button>
+      <div id="closeBillStatus" class="biller-status"></div>
+    </div>
+
+    <div class="panel" style="margin-top:14px; border:1px solid #f0c2c2;${isEditable ? '' : 'opacity:.7;pointer-events:none;'}">
+      <h4 style="color:var(--danger);">&#128683; Cancel / Reject this Sale</h4>
+      <p class="field-hint" style="margin:-4px 0 12px;">
+        Use only when the customer backs out or the sale will not complete. Stock is restored automatically.
+        ${Number(bill.advanceAmount) > 0 ? '<b>Advance of ' + formatMoney(bill.advanceAmount) + ' was already received</b> — process any refund separately if needed.' : ''}
+        The bill moves to <b>Cancelled Bills</b> (not Find / Edit).
+      </p>
+      <div class="field">
+        <label>Reason for cancellation <span style="color:var(--danger)">*</span></label>
+        <textarea id="inc_cancelReason" rows="2" placeholder="Required — e.g. customer cancelled, wrong product, payment failed"></textarea>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" id="incCancelBillBtn" style="margin-top:10px;color:var(--danger);border-color:#e8a0a0;">Cancel this Bill</button>
+      <div id="incCancelStatus" class="biller-status"></div>
+    </div>
+
+    <div class="panel" style="margin-top:14px;">
+      <h3>Share this Incomplete Bill</h3>
+      <p class="field-hint" style="margin:-4px 0 12px;">Email, WhatsApp, print or PDF — each copy shows advance received and pending balance.</p>
+      <button type="button" class="btn btn-outline btn-sm" id="incompleteShareBtn">&#128228; Share / Print / Email</button>
+    </div>`;
+
+  // Fix preview paper id so scale works (renderLookupBillPaper uses lookupBillPaper)
+  const scaleOuter = document.getElementById('incBillScaleOuter');
+  if (scaleOuter) {
+    const paper = scaleOuter.querySelector('.bill-paper');
+    if (paper) paper.id = 'incBillPaper';
+    fitBillScale_('incBillScaleOuter', 'incBillPaper');
+  }
+
+  if (isEditable) {
+    wireIncompleteEditForm_(bill, { canEditTax, canEditBank, canEditDiscount });
+  }
+
+  const closeBtn = document.getElementById('confirmCloseBillBtn');
+  if (closeBtn && isEditable) closeBtn.addEventListener('click', () => closeIncompleteBill_(bill));
+  const shareBtn = document.getElementById('incompleteShareBtn');
+  if (shareBtn) {
+    shareBtn.addEventListener('click', () => {
+      const live = state._incompleteOpenBill || bill;
+      prepareSharePrintSnapshot_(live);
+      openShareModal(live.billId, 'Share Incomplete Bill ' + live.billId, shareDataFromBill_(live));
+    });
+  }
+  const cancelBtn = document.getElementById('incCancelBillBtn');
+  if (cancelBtn && isEditable) {
+    cancelBtn.addEventListener('click', () => cancelIncompleteBill_(bill));
+  }
+}
+
+const INC_EDIT_CTX_ = {
+  rowsId: 'incEditProductRows',
+  discountToggleId: 'inc_showDiscountToggle',
+  recalc: function () { return recalcIncEditTotals_(); }
+};
+
+function getIncEditLineItems_() {
+  const discOn = document.getElementById('inc_showDiscountToggle') && document.getElementById('inc_showDiscountToggle').classList.contains('on');
+  return Array.from(document.querySelectorAll('#incEditProductRows .product-row')).map(row => {
+    const name = row.querySelector('.erow-name').value.trim();
+    const price = Number(row.querySelector('.erow-price').value) || 0;
+    const qty = Number(row.querySelector('.erow-qty').value) || 0;
+    const discInput = row.querySelector('.erow-discount');
+    const discountPercent = discOn ? Math.min(100, Math.max(0, Number(discInput && discInput.value) || 0)) : 0;
+    return { name, price, qty, discountPercent };
+  }).filter(i => i.name && i.qty > 0);
+}
+
+function recalcIncEditTotals_() {
+  const bill = state._incompleteOpenBill || {};
+  const items = getIncEditLineItems_();
+  const taxOn = document.getElementById('inc_showTaxToggle') && document.getElementById('inc_showTaxToggle').classList.contains('on');
+  const discOn = document.getElementById('inc_showDiscountToggle') && document.getElementById('inc_showDiscountToggle').classList.contains('on');
+  const totalDiscPct = discOn ? Math.min(100, Math.max(0, Number((document.getElementById('inc_totalDiscountPct') || {}).value) || 0)) : 0;
+  const totals = computeBillTotals(items, totalDiscPct, taxOn);
+  const qtyEl = document.getElementById('incEditTotalQty');
+  const amtEl = document.getElementById('incEditTotalAmount');
+  const pendEl = document.getElementById('incEditPendingAmount');
+  if (qtyEl) qtyEl.textContent = totals.items.reduce((s, i) => s + i.qty, 0);
+  if (amtEl) amtEl.textContent = formatMoney(totals.grandTotal);
+  const advance = Number(bill.advanceAmount) || 0;
+  const pending = Math.max(0, Math.round((totals.grandTotal - advance) * 100) / 100);
+  if (pendEl) pendEl.textContent = formatMoney(pending);
+  const exp = document.getElementById('inc_expectedPendingDisplay');
+  if (exp) exp.value = formatMoney(pending);
+  const closeAmt = document.getElementById('close_receivedAmount');
+  if (closeAmt && document.activeElement !== closeAmt) closeAmt.value = pending;
+  // Live preview refresh
+  const previewBill = Object.assign({}, bill, {
+    customerName: (document.getElementById('inc_customerName') || {}).value || bill.customerName,
+    phone: (document.getElementById('inc_phone') || {}).value || bill.phone,
+    email: (document.getElementById('inc_email') || {}).value || bill.email,
+    companyName: (document.getElementById('inc_companyName') || {}).value || bill.companyName,
+    customerGstin: (document.getElementById('inc_customerGstin') || {}).value || bill.customerGstin,
+    address: (document.getElementById('inc_address') || {}).value || bill.address,
+    deliveryAddress: (document.getElementById('inc_deliveryAddress') || {}).value || bill.deliveryAddress,
+    description: (document.getElementById('inc_description') || {}).value || bill.description,
+    paymentMethod: (document.getElementById('inc_paymentMethod') || {}).value || bill.paymentMethod,
+    discountPercent: totalDiscPct,
+    taxOverride: taxOn ? 'TRUE' : 'FALSE',
+    bankOverride: (document.getElementById('inc_showBankToggle') && document.getElementById('inc_showBankToggle').classList.contains('on')) ? 'TRUE' : 'FALSE',
+    items: items.map(i => ({ name: i.name, price: i.price, qty: i.qty, discountPercent: i.discountPercent, total: i.price * i.qty * (1 - (i.discountPercent || 0) / 100) })),
+    totalQty: items.reduce((s, i) => s + i.qty, 0),
+    totalAmount: totals.netAmount,
+    grandTotal: totals.grandTotal,
+    pendingAmount: pending,
+    paymentStatus: 'Incomplete'
+  });
+  const outer = document.getElementById('incBillScaleOuter');
+  if (outer) {
+    outer.innerHTML = renderLookupBillPaper(previewBill);
+    const paper = outer.querySelector('.bill-paper');
+    if (paper) paper.id = 'incBillPaper';
+    fitBillScale_('incBillScaleOuter', 'incBillPaper');
+  }
+  return totals;
+}
+
+function wireIncompleteEditForm_(bill, perms) {
+  setToggleState_('inc_showTaxToggle', 'inc_showTaxLabel', bill.taxOverride === 'TRUE');
+  setToggleState_('inc_showBankToggle', 'inc_showBankLabel', bill.bankOverride !== 'FALSE' && state.settings.ShowBankDetails !== false);
+  const hasExistingDiscount = (Number(bill.discountPercent) || 0) > 0 || (bill.items || []).some(i => (Number(i.discountPercent) || 0) > 0);
+  setToggleState_('inc_showDiscountToggle', 'inc_showDiscountLabel', hasExistingDiscount);
+  const discWrap = document.getElementById('inc_totalDiscountWrap');
+  if (discWrap) discWrap.style.display = hasExistingDiscount ? '' : 'none';
+
+  const rowsHost = document.getElementById('incEditProductRows');
+  if (rowsHost) rowsHost.innerHTML = '';
+  (bill.items || []).forEach(it => addEditProductRow({
+    name: it.name, price: it.price, qty: it.qty, discountPercent: it.discountPercent
+  }, INC_EDIT_CTX_));
+  if (!(bill.items || []).length) addEditProductRow(null, INC_EDIT_CTX_);
+  document.querySelectorAll('#incEditProductRows .erow-discount-wrap').forEach(el => {
+    el.style.display = hasExistingDiscount ? '' : 'none';
+  });
+  recalcIncEditTotals_();
+
+  const bindToggle = (btnId, labelId, after) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      setToggleState_(btnId, labelId, !btn.classList.contains('on'));
+      if (after) after();
+      recalcIncEditTotals_();
+    });
+  };
+  bindToggle('inc_showTaxToggle', 'inc_showTaxLabel');
+  bindToggle('inc_showBankToggle', 'inc_showBankLabel');
+  bindToggle('inc_showDiscountToggle', 'inc_showDiscountLabel', () => {
+    const on = document.getElementById('inc_showDiscountToggle').classList.contains('on');
+    document.getElementById('inc_totalDiscountWrap').style.display = on ? '' : 'none';
+    document.querySelectorAll('#incEditProductRows .erow-discount-wrap').forEach(el => { el.style.display = on ? '' : 'none'; });
+    if (!on) {
+      document.getElementById('inc_totalDiscountPct').value = '';
+      document.querySelectorAll('#incEditProductRows .erow-discount').forEach(inp => { inp.value = ''; });
+    }
+  });
+
+  const discPct = document.getElementById('inc_totalDiscountPct');
+  if (discPct) discPct.addEventListener('input', recalcIncEditTotals_);
+  ['inc_customerName', 'inc_phone', 'inc_email', 'inc_companyName', 'inc_customerGstin', 'inc_address', 'inc_deliveryAddress', 'inc_description', 'inc_paymentMethod'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', recalcIncEditTotals_);
+    if (el && el.tagName === 'SELECT') el.addEventListener('change', recalcIncEditTotals_);
+  });
+
+  const addBtn = document.getElementById('incAddEditRowBtn');
+  if (addBtn) addBtn.addEventListener('click', () => addEditProductRow(null, INC_EDIT_CTX_));
+
+  const saveBtn = document.getElementById('incSaveEditBtn');
+  if (saveBtn) saveBtn.addEventListener('click', () => saveIncompleteBillEdits_(bill));
+}
+
+async function saveIncompleteBillEdits_(originalBill) {
+  const status = document.getElementById('incEditStatus');
+  const saveBtn = document.getElementById('incSaveEditBtn');
+  if (status) { status.textContent = ''; status.className = 'biller-status'; }
+  clearErrorsIn_(document.getElementById('incompleteDetailBody'));
+
+  const noteRes = vFreeText_((document.getElementById('inc_note') || {}).value, 'Reason For Change', VLIMIT.NOTE_MAX, true, 3);
+  if (noteRes.error) {
+    markServerFieldError_({ field: 'versionNote', error: noteRes.error }, { versionNote: 'inc_note' });
+    toast(noteRes.error, 'error');
+    return;
+  }
+
+  const items = getIncEditLineItems_();
+  if (!items.length) {
+    toast('Add at least one product line.', 'error');
+    return;
+  }
+
+  const taxOverride = document.getElementById('incTaxToggleField') && document.getElementById('incTaxToggleField').style.display !== 'none'
+    ? (document.getElementById('inc_showTaxToggle').classList.contains('on') ? 'TRUE' : 'FALSE')
+    : 'FALSE';
+  const bankOverride = document.getElementById('incBankToggleField') && document.getElementById('incBankToggleField').style.display !== 'none'
+    ? (document.getElementById('inc_showBankToggle').classList.contains('on') ? 'TRUE' : 'FALSE')
+    : undefined;
+  const discOn = document.getElementById('inc_showDiscountToggle') && document.getElementById('inc_showDiscountToggle').classList.contains('on');
+  const totalDiscountPct = discOn ? Math.min(100, Math.max(0, Number((document.getElementById('inc_totalDiscountPct') || {}).value) || 0)) : 0;
+
+  const totals = computeBillTotals(items, totalDiscountPct, taxOverride === 'TRUE');
+  const advance = Number(originalBill.advanceAmount) || 0;
+  // Pending floors at 0. If advance already covers the new total, the bill
+  // can be closed with ₹0 balance due — do not block the save.
+
+  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+  let res;
+  try {
+    res = await apiPost('updateBill', {
+      billId: originalBill.billId,
+      versionNote: noteRes.value,
+      fields: {
+        description: vMulti_((document.getElementById('inc_description') || {}).value || ''),
+        customerName: vLine_((document.getElementById('inc_customerName') || {}).value || ''),
+        phone: ((document.getElementById('inc_phone') || {}).value || '').trim(),
+        email: vLine_((document.getElementById('inc_email') || {}).value || ''),
+        address: vMulti_((document.getElementById('inc_address') || {}).value || ''),
+        deliveryAddress: vMulti_((document.getElementById('inc_deliveryAddress') || {}).value || ''),
+        companyName: vLine_((document.getElementById('inc_companyName') || {}).value || ''),
+        customerGstin: vLine_((document.getElementById('inc_customerGstin') || {}).value || '').toUpperCase(),
+        paymentMethod: (document.getElementById('inc_paymentMethod') || {}).value || originalBill.paymentMethod,
+        // Keep Incomplete — never force close via edit
+        paymentStatus: 'Incomplete',
+        taxOverride: taxOverride,
+        bankOverride: bankOverride === undefined ? undefined : bankOverride,
+        discountPercent: totalDiscountPct,
+        items: items
+      }
+    });
+  } catch (err) {
+    toast('Network error while saving the correction — please try again.', 'error');
+    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Correction (keep Incomplete)'; }
+    return;
+  }
+  if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Correction (keep Incomplete)'; }
+
+  if (!res.ok) {
+    markServerFieldError_(res, {
+      customerName: 'inc_customerName', phone: 'inc_phone', email: 'inc_email', address: 'inc_address',
+      deliveryAddress: 'inc_deliveryAddress', versionNote: 'inc_note', discountPercent: 'inc_totalDiscountPct',
+      companyName: 'inc_companyName', customerGstin: 'inc_customerGstin', description: 'inc_description'
+    });
+    if (status) { status.textContent = res.error || 'Update failed'; status.className = 'biller-status err'; }
+    toast(res.error || 'Update failed', 'error');
+    return;
+  }
+
+  const newPending = Math.max(0, Math.round((totals.grandTotal - advance) * 100) / 100);
+  if (newPending <= 0.004) {
+    toast('Correction saved. Pending is ₹0 — advance covers this bill. You can close it below with no further collection.', 'success');
+    if (status) { status.textContent = 'Saved. Pending ₹0 — ready to close whenever you want.'; status.className = 'biller-status ok'; }
+  } else {
+    toast('Correction saved — bill stays Incomplete. Pending balance updated.', 'success');
+    if (status) { status.textContent = 'Saved. Bill remains Incomplete.'; status.className = 'biller-status ok'; }
+  }
+  refreshProductsFromServer_();
+  // Reload detail with fresh server data (new pending, history, preview)
+  openIncompleteBillDetail(originalBill.billId);
+  loadIncompleteBills(); // refresh list counts in background
+}
+
+async function cancelIncompleteBill_(bill) {
+  const status = document.getElementById('incCancelStatus');
+  const btn = document.getElementById('incCancelBillBtn');
+  const reasonEl = document.getElementById('inc_cancelReason');
+  const reason = (reasonEl && reasonEl.value) || '';
+  const noteRes = vFreeText_(reason, 'Cancellation Reason', VLIMIT.NOTE_MAX, true, 3);
+  if (noteRes.error) {
+    markServerFieldError_({ field: 'cancellationReason', error: noteRes.error }, { cancellationReason: 'inc_cancelReason' });
+    toast(noteRes.error, 'error');
+    return;
+  }
+  const advance = Number(bill.advanceAmount) || 0;
+  const warn = advance > 0
+    ? ('Cancel bill ' + bill.billId + '?\n\nAdvance of ' + formatMoney(advance) + ' was already received — handle any refund outside this app if needed.\n\nStock will be restored. This cannot be undone from here.')
+    : ('Cancel bill ' + bill.billId + '?\n\nStock will be restored. This cannot be undone from here.');
+  if (!confirm(warn)) return;
+  if (status) { status.textContent = ''; status.className = 'biller-status'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Cancelling…'; }
+  try {
+    const r = await apiPost('cancelIncompleteBill', {
+      billId: bill.billId,
+      cancellationReason: noteRes.value
+    });
+    if (!r.ok) {
+      if (status) { status.textContent = r.error || 'Could not cancel'; status.className = 'biller-status err'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Cancel this Bill'; }
+      toast(r.error || 'Could not cancel', 'error');
+      return;
+    }
+    toast(r.message || ('Bill ' + bill.billId + ' cancelled.'), 'success');
+    document.getElementById('incompleteDetailPanel').style.display = 'none';
+    document.getElementById('incompleteListWrap').style.display = '';
+    await loadIncompleteBills();
+    if (canSeeIncompleteMenu_()) {
+      loadCancelledBills();
+    }
+    refreshProductsFromServer_();
+  } catch (e) {
+    if (status) { status.textContent = 'Network error'; status.className = 'biller-status err'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Cancel this Bill'; }
+  }
+}
+
+async function closeIncompleteBill_(bill) {
+
+  const status = document.getElementById('closeBillStatus');
+  const btn = document.getElementById('confirmCloseBillBtn');
+  const received = (document.getElementById('close_receivedAmount') || {}).value;
+  const method = (document.getElementById('close_paymentMethod') || {}).value || 'Cash';
+  const note = (document.getElementById('close_note') || {}).value || '';
+  if (status) { status.textContent = ''; status.className = 'biller-status'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Closing…'; }
+  try {
+    const r = await apiPost('closeIncompleteBill', {
+      billId: bill.billId,
+      receivedAmount: received,
+      paymentMethod: method,
+      closureNote: note
+    });
+    if (!r.ok) {
+      if (status) { status.textContent = r.error || 'Could not close bill'; status.className = 'biller-status err'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Close Bill'; }
+      return;
+    }
+    toast('Bill ' + bill.billId + ' closed and moved to Find / Edit Bill!', 'success');
+    state.lastSavedBill = bill.billId;
+    document.getElementById('incompleteDetailPanel').style.display = 'none';
+    document.getElementById('incompleteListWrap').style.display = '';
+    await loadIncompleteBills();
+    // Offer share for the completed bill.
+    try {
+      const full = await apiGet('getBill', { billId: bill.billId });
+      if (full.ok) {
+        prepareSharePrintSnapshot_(full.bill);
+        openShareModal(full.bill.billId, 'Bill ' + full.bill.billId + ' closed! Share it?', shareDataFromBill_(full.bill));
+      }
+    } catch (e) { /* ignore */ }
+  } catch (e) {
+    if (status) { status.textContent = 'Network error'; status.className = 'biller-status err'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Close Bill'; }
+  }
+}
+
 function initLetterpad_() {
   const body = document.getElementById('lpBody');
   if (!body) return;
