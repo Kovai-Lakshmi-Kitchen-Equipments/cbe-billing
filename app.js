@@ -2253,10 +2253,8 @@ function renderPreview() {
   window.__lastPreviewGrandTotal = grand;
   updateAdvancePendingHint_();
 
-  const descVal = vLine_((document.getElementById('f_description') || {}).value || '');
-  const descHtml = descVal
-    ? '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escapeHtml(descVal) + '</div>'
-    : '';
+  // Description is internal-only - never shown on the customer-facing live preview.
+  const descHtml = '';
 
   let advanceHtml = '';
   const modeEl = document.getElementById('f_billMode');
@@ -3861,10 +3859,8 @@ function buildBillAdvanceHtml_(bill) {
 }
 
 function buildBillDescriptionHtml_(billOrText) {
-  const desc = typeof billOrText === 'string' ? billOrText : String((billOrText && billOrText.description) || '');
-  const v = vLine_(desc);
-  if (!v) return '';
-  return '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escapeHtml(v) + '</div>';
+  // Description is internal staff-only. Never render on customer bill paper / PDF / print.
+  return '';
 }
 
 function renderLookupBillPaper(bill) {
@@ -3944,7 +3940,7 @@ function renderLookupResult(bill) {
         ${gateCredsHtml}
 
         <div class="form-grid" style="margin-top:12px;">
-          <div class="field span-2"><label>Description</label><textarea id="edit_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
+          <div class="field span-2"><label>Internal note <span class="opt">(staff only)</span></label><textarea id="edit_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
           <div class="field"><label>Customer Name</label><input id="edit_customerName" type="text" value="${escapeHtml(bill.customerName || '')}"></div>
           <div class="field"><label>Phone Number</label><input id="edit_phone" type="tel" value="${escapeHtml(normalizeMobile_(bill.phone) || '')}"></div>
           <div class="field"><label>Email</label><input id="edit_email" type="email" value="${escapeHtml(bill.email || '')}"></div>
@@ -6369,7 +6365,7 @@ function buildReceiptDocHtml_(m, sizeKey, opts) {
     foot += row('Advance recd', rcptMoney_(m.advanceAmount));
     foot += row('Pending bal', rcptMoney_(m.pendingAmount));
   }
-  if (m.description) foot += row('Note', e(m.description));
+  // Description is internal-only - not printed on customer thermal receipts.
   if (m.billerName) foot += row('Billed by', e(m.billerName));
   let bank = '';
   if (sizeKey !== 58 && m.showBank) {
@@ -6624,7 +6620,8 @@ function buildShareMessageText(billId, d) {
       ((Number(d.closureAmount) || 0) > 0 ? `\nBalance collected on closure: ${formatMoney(d.closureAmount)}` : '') +
       `\n`;
   }
-  const descBlock = vLine_(d.description || '') ? `\nDescription: ${vLine_(d.description)}\n` : '';
+  // Description is internal-only - never include in customer WhatsApp text.
+  const descBlock = '';
   const intro = isIncomplete
     ? `Hello ${d.customerName || 'Customer'},\n\nHere is your *advance / incomplete* invoice from ${company}. Part payment has been received; the balance is still pending:\n\n`
     : `Hello ${d.customerName || 'Customer'},\n\nHere is your invoice from ${company}:\n\n`;
@@ -7329,7 +7326,7 @@ async function openIncompleteBillDetail(billId) {
         <b>This does not close the bill.</b> Advance already received stays locked. Pending balance updates automatically if the grand total changes. Use the closure panel below only when the final balance is collected.
       </p>
       <div class="form-grid">
-        <div class="field span-2"><label>Description</label><textarea id="inc_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
+        <div class="field span-2"><label>Internal note <span class="opt">(staff only)</span></label><textarea id="inc_description" rows="2">${escapeHtml(bill.description || '')}</textarea></div>
         <div class="field"><label>Customer Name</label><input id="inc_customerName" type="text" value="${escapeHtml(bill.customerName || '')}"></div>
         <div class="field"><label>Phone Number</label><input id="inc_phone" type="tel" inputmode="numeric" value="${escapeHtml(bill.phone || '')}"></div>
         <div class="field"><label>Email</label><input id="inc_email" type="email" value="${escapeHtml(bill.email || '')}"></div>

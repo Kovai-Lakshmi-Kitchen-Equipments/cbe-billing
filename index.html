@@ -167,8 +167,8 @@
                 <textarea id="f_deliveryAddress" rows="2" placeholder="Leave blank if same as address"></textarea>
               </div>
               <div class="field span-2">
-                <label>Description <span class="opt">(optional)</span></label>
-                <textarea id="f_description" rows="2" placeholder="Order notes, grinding specs, delivery instructions, etc."></textarea>
+                <label>Internal note <span class="opt">(staff only — not on customer bill / email / WhatsApp)</span></label>
+                <textarea id="f_description" rows="2" placeholder="Private staff note — never shared with the customer"></textarea>
               </div>
               <div class="field span-2">
                 <label>Payment Method</label>
@@ -305,7 +305,7 @@
       <div id="incompleteListWrap">
         <div class="panel">
           <div class="lookup-search" style="margin-bottom:12px;">
-            <input id="incompleteSearchInput" type="text" autocomplete="off" placeholder="Filter by Phone, Customer Name, Bill ID, or Description...">
+            <input id="incompleteSearchInput" type="text" autocomplete="off" placeholder="Filter by Phone, Customer Name, Bill ID, or internal note...">
           </div>
           <div id="incompleteList"></div>
           <div id="incompleteEmptyHint" class="field-hint" style="display:none; margin-top:10px;">No incomplete bills right now.</div>
@@ -624,12 +624,12 @@
       <div class="view-header">
         <div>
           <h2>Find / Edit Bill</h2>
-          <p>Search completed bills by <b>Bill ID</b>, <b>Phone Number</b>, <b>Customer Name</b>, <b>Company Name</b>, or <b>Description</b> keywords. Incomplete bills appear here only after closure.</p>
+          <p>Search completed bills by <b>Bill ID</b>, <b>Phone Number</b>, <b>Customer Name</b>, <b>Company Name</b>, or <b>internal note</b> keywords. Incomplete bills appear here only after closure.</p>
         </div>
       </div>
 
       <div class="lookup-search">
-        <input id="lookupBillId" type="text" autocomplete="off" placeholder="Bill ID, 10-digit Phone, Customer Name, or Description..." aria-label="Search completed bills">
+        <input id="lookupBillId" type="text" autocomplete="off" placeholder="Bill ID, 10-digit Phone, Customer Name, or internal note..." aria-label="Search completed bills">
         <button id="lookupBtn" class="btn btn-primary">Search</button>
       </div>
 

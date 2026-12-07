@@ -2919,9 +2919,8 @@ function buildEmailBillBodyHtml_(bill, s, totals) {
   } else if (advInfo.hadAdvance) {
     greetingExtra = ' This invoice was completed after an advance of <b>₹' + money_(advInfo.advance) + '</b>.';
   }
-  if (advInfo.description) {
-    greetingExtra += ' Note: <i>' + escHtml_(advInfo.description) + '</i>.';
-  }
+  // Description is intentionally NOT put in the email greeting (keeps the
+  // customer email clean). It still appears on the PDF / print layout.
 
   return '' +
     '<tr><td align="left" style="' + font + 'font-size:15px;line-height:24px;color:' + ink + ';padding-bottom:22px;">' +
@@ -3181,9 +3180,8 @@ function buildBillHtmlForPdf_(bill, s, totals) {
       totalsRows += '<div class="row"><span>Balance Collected on Closure</span><span>₹' + money_(advInfoPdf.closure) + '</span></div>';
     }
   }
-  const descPdfHtml = advInfoPdf.description
-    ? '<div class="bill-desc"><span class="bill-desc-label">Description:</span> ' + escHtml_(advInfoPdf.description) + '</div>'
-    : '';
+  // Description is internal-only (staff notes) - never on customer PDF.
+  const descPdfHtml = '';
   const wordsHtml = s.ShowAmountInWords !== false ? '<div class="bill-words">Amount in words: <b>' + escHtml_(amountInWordsIN_(tax.grandTotal)) + '</b></div>' : '';
 
   const logo = getLogoDataUri_(s.PrintLogoURL || s.LogoURL || '');
