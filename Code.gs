@@ -547,7 +547,7 @@ const VR = {
 };
 const VLIMIT = {
   MONEY_MAX: 10000000, QTY_MAX: 9999, STOCK_MAX: 999999, THRESHOLD_MAX: 99999,
-  ADDRESS_MAX: 250, NOTE_MAX: 200, TERMS_MAX: 1200
+  ADDRESS_MAX: 250, NOTE_MAX: 200, TERMS_MAX: 800
 };
 const PAYMENT_METHODS = ['Cash', 'Bank'];
 const PAYMENT_STATUSES = ['Cash Collected', 'Incomplete', 'Completed', 'Cancelled', 'Pending', 'Paid', 'Failed'];
@@ -2940,6 +2940,20 @@ function buildEmailBillBodyHtml_(bill, s, totals) {
     '</table>' +
     '</td></tr>' +
     words +
+    (function () {
+      if (s.ShowTerms !== true || !String(s.TermsText || '').trim()) return '';
+      const lines = String(s.TermsText).split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!lines.length) return '';
+      const lis = lines.map(function (l) {
+        return '<tr><td style="' + font + 'font-size:12px;line-height:18px;color:#5A5150;padding:2px 0 2px 0;">&#8226; ' + escHtml_(l) + '</td></tr>';
+      }).join('');
+      return '<tr><td style="padding:8px 0 4px;">' +
+        '<div style="' + font + 'font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:' + ink + ';padding-bottom:4px;">Terms and Conditions</div>' +
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ' + border + ';border-radius:4px;padding:0;">' +
+        '<tr><td style="padding:10px 12px;">' +
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + lis + '</table>' +
+        '</td></tr></table></td></tr>';
+    })() +
     '<tr><td align="left" style="' + font + 'font-size:14px;line-height:22px;color:' + ink + ';">' +
     'Questions about this invoice? Just reply to this email' + (s.Phone ? ' or call us at <b>' + escHtml_(prettyPhone_(s.Phone)) + '</b>' : '') + '.<br><br>' +
     'Warm regards,<br><b>Team ' + escHtml_(s.CompanyName || '') + '</b>' +
@@ -3227,7 +3241,7 @@ function buildBillHtmlForPdf_(bill, s, totals) {
   let termsHtml = '';
   if (s.ShowTerms === true && String(s.TermsText || '').trim()) {
     const lines = String(s.TermsText).split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
-    termsHtml = '<div class="bill-terms"><div class="bill-terms-title">Terms &amp; Conditions</div><ol>' +
+    termsHtml = '<div class="bill-terms"><div class="bill-terms-title">Terms and Conditions</div><ol>' +
       lines.map(function (l) { return '<li>' + escHtml_(l) + '</li>'; }).join('') + '</ol></div>';
   }
 

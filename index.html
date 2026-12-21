@@ -997,18 +997,20 @@
             </div>
           </div>
 
-          <h4 class="admin-sub">Terms &amp; conditions / warranty</h4>
+          <h4 class="admin-sub">Terms and Conditions</h4>
           <div class="form-grid" style="margin-bottom:18px;">
             <div class="field span-2">
-              <label>Terms (one per line)</label>
-              <textarea id="s_terms" rows="4" placeholder="e.g. Goods once sold will not be taken back."></textarea>
+              <label>Terms and Conditions <span class="opt">(one point per line)</span></label>
+              <textarea id="s_terms" rows="5" maxlength="800" placeholder="e.g. Goods once sold will not be taken back or exchanged.&#10;Warranty as per manufacturer terms; physical damage is not covered.&#10;Subject to Coimbatore jurisdiction."></textarea>
+              <div class="field-hint" id="s_termsHint">Shown at the bottom of every bill when enabled. Max 800 characters. Each line becomes one numbered point.</div>
             </div>
             <div class="field span-2">
-              <label>Show terms on bill</label>
+              <label>Show Terms and Conditions on bill</label>
               <select id="s_showTerms">
                 <option value="FALSE">No - hide</option>
                 <option value="TRUE">Yes - show</option>
               </select>
+              <div class="field-hint">When Yes, Terms and Conditions appear on the live preview, print, PDF download, emailed PDF, and email summary (same design everywhere).</div>
             </div>
           </div>
 

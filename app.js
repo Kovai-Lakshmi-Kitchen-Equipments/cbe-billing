@@ -162,7 +162,7 @@ const VR = {
 };
 const VLIMIT = {
   MONEY_MAX: 10000000, QTY_MAX: 9999, STOCK_MAX: 999999, THRESHOLD_MAX: 99999,
-  ADDRESS_MAX: 250, NOTE_MAX: 200, TERMS_MAX: 1200
+  ADDRESS_MAX: 250, NOTE_MAX: 200, TERMS_MAX: 800
 };
 
 // ---- Validators (same names, same behaviour as Code.gs) -----------------
@@ -780,6 +780,7 @@ function applySettingsToUI() {
   setVal('s_showWords', s.ShowAmountInWords !== false ? 'TRUE' : 'FALSE');
   setVal('s_showTerms', s.ShowTerms === true ? 'TRUE' : 'FALSE');
   setVal('s_terms', s.TermsText || '');
+  updateTermsCharHint_();
 }
 
 // -------------------------------------------------------------------------
@@ -4926,6 +4927,18 @@ const SETTINGS_FIELD_IDS_ = {
   newSuperAdminUser: 'acc_newUser', newSuperAdminPass: 'acc_newPass'
 };
 
+
+function updateTermsCharHint_() {
+  const el = document.getElementById('s_terms');
+  const hint = document.getElementById('s_termsHint');
+  if (!el || !hint) return;
+  const n = (el.value || '').length;
+  const max = VLIMIT.TERMS_MAX || 800;
+  hint.textContent = 'Shown at the bottom of every bill when enabled. ' + n + ' / ' + max + ' characters. Each line becomes one numbered point.';
+  hint.style.color = n > max ? 'var(--danger)' : '';
+}
+document.getElementById('s_terms') && document.getElementById('s_terms').addEventListener('input', updateTermsCharHint_);
+
 document.getElementById('saveInvoiceSettingsBtn').addEventListener('click', async () => {
   const creds = getSuperAdminCreds();
   if (!creds.superAdminUser || !creds.superAdminPass) { toast('Enter Super Admin credentials above first.', 'error'); return; }
@@ -6042,7 +6055,7 @@ function buildBillTotalsAndFooterHtml(totals, totalQty, s, billerName, versionNo
   }
   if (s.ShowTerms === true && String(s.TermsText || '').trim()) {
     const lines = String(s.TermsText).split(/\n+/).map(l => l.trim()).filter(Boolean);
-    totalsHtml += `<div class="bill-terms"><div class="bill-terms-title">Terms &amp; Conditions</div><ol>${lines.map(l => '<li>' + escapeHtml(l) + '</li>').join('')}</ol></div>`;
+    totalsHtml += `<div class="bill-terms"><div class="bill-terms-title">Terms and Conditions</div><ol>${lines.map(l => '<li>' + escapeHtml(l) + '</li>').join('')}</ol></div>`;
   }
 
   let bankHtml = '';
@@ -6420,6 +6433,8 @@ function buildReceiptDocHtml_(m, sizeKey, opts) {
     .grand-long { font-size: ${z.grand - 2.5}pt; }
     .words { font-size: ${z.small}pt; font-style: italic; margin-top: .6mm; }
     .saved { font-weight: 700; margin-top: .8mm; }
+    .terms-title { font-size: ${z.small}pt; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-top: .8mm; }
+    .terms-line { font-size: ${z.small}pt; line-height: 1.35; margin-top: .3mm; }
     .bank { font-size: ${z.small}pt; margin-top: 1mm; }
     .thanks { font-weight: 700; font-size: ${z.base + 0.5}pt; margin-top: .5mm; }
     .tiny { font-size: ${z.small}pt; }
@@ -6442,6 +6457,13 @@ function buildReceiptDocHtml_(m, sizeKey, opts) {
     <div class="hr2"></div>
     ${(sizeKey !== 58 && s.ShowAmountInWords !== false) ? `<div class="words">${e(amountInWordsIN_(tax.grandTotal))}</div>` : ''}
     ${saved > 0.004 ? `<div class="center saved">You saved ${rcptMoney_(saved)} today</div>` : ''}
+    ${(() => {
+      if (sizeKey === 58 || s.ShowTerms !== true || !String(s.TermsText || '').trim()) return '';
+      const lines = String(s.TermsText).split(/\n+/).map(l => l.trim()).filter(Boolean);
+      if (!lines.length) return '';
+      return '<div class="hr"></div><div class="terms-title">Terms and Conditions</div>' +
+        lines.map(l => '<div class="terms-line">• ' + e(l) + '</div>').join('');
+    })()}
     <div class="hr"></div>
     ${foot}
     ${bank}
