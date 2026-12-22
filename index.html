@@ -1133,10 +1133,18 @@
         <!-- BACKUP TAB -->
         <div id="tab-backup" class="admin-pane">
           <p class="field-hint" style="margin-bottom:14px;">
-            Automatic full copy of this billing spreadsheet into a Google Drive folder.
-            Only Super Admin can change these options or run a backup. First time: also open the Google Sheet menu
-            <b>KLG Billing → 3. Turn on speed-up &amp; backup timer</b> once so the timer is allowed to run.
+            Automatic full copy of <b>this branch’s active billing spreadsheet</b> into a Google Drive folder.
+            If you attach this app to a <b>new spreadsheet</b> (or rename it), the backup uses that sheet automatically — no code change needed.
+            Only Super Admin can change these options. First time on a sheet: Google Sheet menu
+            <b>KLG Billing → 3. Turn on speed-up &amp; backup timer</b> once.
           </p>
+
+          <h4 class="admin-sub">What gets backed up</h4>
+          <div class="panel" style="margin-bottom:16px;padding:12px 14px;">
+            <div class="field-hint" id="backupSourceInfo" style="line-height:1.7;margin:0;">
+              Opens with Admin Settings. Shows the live spreadsheet name &amp; ID this backup will copy.
+            </div>
+          </div>
 
           <h4 class="admin-sub">Schedule</h4>
           <div class="form-grid" style="margin-bottom:18px;">
@@ -1187,7 +1195,29 @@
                 <option value="30">Keep the last 30 backups</option>
                 <option value="0">Keep every backup (no automatic cleanup)</option>
               </select>
-              <div class="field-hint">Older copies beyond the limit are moved to Google Drive Trash (recoverable for ~30 days).</div>
+              <div class="field-hint">Older copies beyond the limit go to Google Drive Trash (recoverable for about 30 days).</div>
+            </div>
+          </div>
+
+          <h4 class="admin-sub">Drive location &amp; file name</h4>
+          <div class="form-grid" style="margin-bottom:18px;">
+            <div class="field span-2">
+              <label>Drive folder name</label>
+              <input id="s_backupFolderName" type="text" maxlength="80" placeholder="Leave blank for default: KLG Billing Backups - CBE">
+              <div class="field-hint">Created in your Google Drive (My Drive) if it does not exist yet. Blank = default folder for this branch.</div>
+            </div>
+            <div class="field">
+              <label>Backup file name starts with</label>
+              <select id="s_backupNameMode">
+                <option value="sheet">Spreadsheet name (automatic)</option>
+                <option value="custom">Custom prefix</option>
+              </select>
+              <div class="field-hint">“Spreadsheet name” always follows the live sheet title — even after rename or a new database sheet.</div>
+            </div>
+            <div class="field" id="s_backupNamePrefixWrap">
+              <label>Custom name prefix</label>
+              <input id="s_backupNamePrefix" type="text" maxlength="60" placeholder="e.g. KLG-CBE-Live">
+              <div class="field-hint">Used only when “Custom prefix” is selected. Final file: Prefix - Backup yyyy-MM-dd_HH-mm</div>
             </div>
           </div>
 

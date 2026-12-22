@@ -20,8 +20,8 @@ const CONFIG = {
 // Bump this whenever you redeploy app.js - printed on load so you can
 // confirm in the browser console (F12) that the page is actually running
 // the file you think it's running, not a cached older copy.
-const FRONTEND_BUILD = 'KLG-2026-12-22-02';
-const EXPECTED_BACKEND_BUILD = 'KLG-2026-12-22-02'; // must match BACKEND_BUILD in Code.gs
+const FRONTEND_BUILD = 'KLG-2026-12-22-03';
+const EXPECTED_BACKEND_BUILD = 'KLG-2026-12-22-03'; // must match BACKEND_BUILD in Code.gs
 console.log('KLG billing app.js build', FRONTEND_BUILD);
 
 // Shows a impossible-to-miss banner at the top of the app the moment we can
@@ -373,6 +373,7 @@ const INPUT_RULES = [
   ['#s_companyName', { filter: 'freeText', max: 80 }],
   ['#s_appTitle', { filter: 'freeText', max: 60 }],
   ['#s_terms', { filter: 'freeText', max: VLIMIT.TERMS_MAX, multiline: true }],
+  ['#s_backupFolderName, #s_backupNamePrefix', { filter: 'freeText', max: 80 }],
   ['#s_phone', { filter: 'shopPhone', inputmode: 'numeric' }],
   ['#s_socialWhatsapp', { filter: 'mobile', inputmode: 'numeric' }],
   ['#s_website', { filter: 'noSpace', max: 100, inputmode: 'url' }],
@@ -785,6 +786,10 @@ function applySettingsToUI() {
   setVal('s_backupSchedule', s.BackupSchedule || 'daily');
   setVal('s_backupHour', String(s.BackupHour != null ? s.BackupHour : 2));
   setVal('s_backupRetention', String(s.BackupRetention != null ? s.BackupRetention : 1));
+  setVal('s_backupFolderName', s.BackupFolderNameRaw != null ? s.BackupFolderNameRaw : '');
+  setVal('s_backupNameMode', s.BackupNameMode || 'sheet');
+  setVal('s_backupNamePrefix', s.BackupNamePrefix || '');
+  syncBackupNameModeUI_();
   renderBackupStatusPanel_(s);
 }
 
@@ -4945,9 +4950,17 @@ function updateTermsCharHint_() {
 document.getElementById('s_terms') && document.getElementById('s_terms').addEventListener('input', updateTermsCharHint_);
 
 
+function syncBackupNameModeUI_() {
+  const mode = (document.getElementById('s_backupNameMode') || {}).value || 'sheet';
+  const wrap = document.getElementById('s_backupNamePrefixWrap');
+  if (wrap) wrap.style.opacity = mode === 'custom' ? '1' : '0.55';
+  const inp = document.getElementById('s_backupNamePrefix');
+  if (inp) inp.disabled = mode !== 'custom';
+}
+
 function renderBackupStatusPanel_(s) {
   const panel = document.getElementById('backupStatusPanel');
-  if (!panel) return;
+  const sourceInfo = document.getElementById('backupSourceInfo');
   s = s || state.settings || {};
   const sched = s.BackupSchedule || 'daily';
   const hour = s.BackupHour != null ? Number(s.BackupHour) : 2;
@@ -4967,15 +4980,32 @@ function renderBackupStatusPanel_(s) {
       last = isNaN(d.getTime()) ? s.BackupLastAt : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
     } catch (e) { last = s.BackupLastAt; }
   }
-  const lastName = s.BackupLastName ? escapeHtml(s.BackupLastName) : '—';
-  const folder = escapeHtml(s.BackupFolderName || ('KLG Billing Backups - ' + ((s.BranchCode) || 'CBE')));
-  panel.innerHTML =
-    '<div><b>Schedule:</b> ' + escapeHtml(schedLabel) + (sched === 'off' ? '' : (' at ' + escapeHtml(hourLabel))) + '</div>' +
-    '<div><b>Retention:</b> ' + escapeHtml(retLabel) + '</div>' +
-    '<div><b>Drive folder:</b> ' + folder + '</div>' +
-    '<div><b>Last backup:</b> ' + escapeHtml(last) + '</div>' +
-    '<div><b>Last file:</b> ' + lastName + '</div>';
+  const folder = escapeHtml(s.BackupFolderName || ('KLG Billing Backups - ' + (s.BranchCode || 'CBE')));
+  const sourceName = s.BackupSourceSpreadsheetName || '—';
+  const sourceId = s.BackupSourceSpreadsheetId || '';
+  const nameMode = s.BackupNameMode === 'custom' ? 'Custom prefix' : 'Spreadsheet name (automatic)';
+  const prefix = s.BackupNamePrefix || '';
+  const exampleBase = (s.BackupNameMode === 'custom' && prefix) ? prefix : (sourceName !== '—' ? sourceName : 'YourSheetName');
+  if (sourceInfo) {
+    sourceInfo.innerHTML =
+      '<div><b>Spreadsheet being backed up:</b> ' + escapeHtml(sourceName) + '</div>' +
+      (sourceId ? ('<div><b>Spreadsheet ID:</b> <code style="font-size:11px;">' + escapeHtml(sourceId) + '</code></div>') : '') +
+      '<div style="margin-top:4px;">This is always the <b>active</b> sheet this app is connected to. A new database sheet or a renamed sheet is used automatically.</div>';
+  }
+  if (panel) {
+    panel.innerHTML =
+      '<div><b>Schedule:</b> ' + escapeHtml(schedLabel) + (sched === 'off' ? '' : (' at ' + escapeHtml(hourLabel))) + '</div>' +
+      '<div><b>Retention:</b> ' + escapeHtml(retLabel) + '</div>' +
+      '<div><b>Drive folder:</b> ' + folder + '</div>' +
+      '<div><b>File name style:</b> ' + escapeHtml(nameMode) +
+        (s.BackupNameMode === 'custom' && prefix ? (' (“' + escapeHtml(prefix) + '”)') : '') + '</div>' +
+      '<div><b>Example next file:</b> ' + escapeHtml(exampleBase + ' - Backup yyyy-MM-dd_HH-mm') + '</div>' +
+      '<div><b>Last backup:</b> ' + escapeHtml(last) + '</div>' +
+      '<div><b>Last file:</b> ' + (s.BackupLastName ? escapeHtml(s.BackupLastName) : '—') + '</div>';
+  }
 }
+
+document.getElementById('s_backupNameMode') && document.getElementById('s_backupNameMode').addEventListener('change', syncBackupNameModeUI_);
 
 document.getElementById('saveBackupSettingsBtn') && document.getElementById('saveBackupSettingsBtn').addEventListener('click', async () => {
   const creds = getSuperAdminCreds();
@@ -4985,10 +5015,19 @@ document.getElementById('saveBackupSettingsBtn') && document.getElementById('sav
   }
   const status = document.getElementById('backupStatus');
   const btn = document.getElementById('saveBackupSettingsBtn');
+  const mode = (document.getElementById('s_backupNameMode') || {}).value || 'sheet';
+  const prefix = ((document.getElementById('s_backupNamePrefix') || {}).value || '').trim();
+  if (mode === 'custom' && !prefix) {
+    toast('Enter a custom name prefix, or switch back to “Spreadsheet name”.', 'error');
+    return;
+  }
   const payload = Object.assign({}, creds, {
     BackupSchedule: (document.getElementById('s_backupSchedule') || {}).value || 'daily',
     BackupHour: (document.getElementById('s_backupHour') || {}).value || '2',
-    BackupRetention: (document.getElementById('s_backupRetention') || {}).value || '1'
+    BackupRetention: (document.getElementById('s_backupRetention') || {}).value || '1',
+    BackupFolderName: ((document.getElementById('s_backupFolderName') || {}).value || '').trim(),
+    BackupNameMode: mode,
+    BackupNamePrefix: prefix
   });
   btn.disabled = true;
   if (status) status.textContent = 'Saving backup settings...';
@@ -4999,14 +5038,19 @@ document.getElementById('saveBackupSettingsBtn') && document.getElementById('sav
       if (status) status.textContent = r.error || 'Failed.';
       return;
     }
+    const branch = (state.settings && state.settings.BranchCode) || 'CBE';
     state.settings = Object.assign({}, state.settings, {
       BackupSchedule: payload.BackupSchedule,
       BackupHour: Number(payload.BackupHour),
-      BackupRetention: Number(payload.BackupRetention)
+      BackupRetention: Number(payload.BackupRetention),
+      BackupFolderNameRaw: payload.BackupFolderName,
+      BackupFolderName: payload.BackupFolderName || ('KLG Billing Backups - ' + branch),
+      BackupNameMode: payload.BackupNameMode,
+      BackupNamePrefix: payload.BackupNamePrefix
     });
     renderBackupStatusPanel_(state.settings);
     toast('Backup settings saved. Timer updated.', 'success');
-    if (status) status.textContent = 'Saved. The automatic backup timer now follows these settings.';
+    if (status) status.textContent = 'Saved. Folder, file name and schedule will be used on the next backup.';
   } catch (e) {
     toast(String(e), 'error');
     if (status) status.textContent = String(e);
@@ -5034,7 +5078,8 @@ document.getElementById('runBackupNowBtn') && document.getElementById('runBackup
     }
     state.settings = Object.assign({}, state.settings, {
       BackupLastAt: new Date().toISOString(),
-      BackupLastName: r.name || state.settings.BackupLastName
+      BackupLastName: r.name || state.settings.BackupLastName,
+      BackupSourceSpreadsheetName: r.sourceName || state.settings.BackupSourceSpreadsheetName
     });
     renderBackupStatusPanel_(state.settings);
     toast(r.message || 'Backup completed.', 'success');
@@ -5046,7 +5091,6 @@ document.getElementById('runBackupNowBtn') && document.getElementById('runBackup
     btn.disabled = false;
   }
 });
-
 
 document.getElementById('saveInvoiceSettingsBtn').addEventListener('click', async () => {
   const creds = getSuperAdminCreds();

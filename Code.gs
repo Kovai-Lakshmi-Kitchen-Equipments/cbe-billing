@@ -73,7 +73,7 @@ const SHEET = {
 // DEPLOYMENT actually picked up your latest code (saving the file alone does
 // NOT update the live /exec URL - Deploy > Manage deployments > pencil >
 // Version: New version > Deploy).
-const BACKEND_BUILD = 'KLG-2026-12-22-02';
+const BACKEND_BUILD = 'KLG-2026-12-22-03';
 
 const SCHEMA_VERSION = 2;
 
@@ -214,6 +214,9 @@ function defaultShopSettings_() {
     ['BackupSchedule', 'daily'],   // off | daily | weekly | monthly
     ['BackupHour', '2'],           // 0-23, project timezone (set Asia/Kolkata)
     ['BackupRetention', '1'],      // 1=replace previous only; 7/30=keep last N; 0=keep all
+    ['BackupFolderName', ''],      // blank = "KLG Billing Backups - {BRANCH}"
+    ['BackupNameMode', 'sheet'],   // sheet | custom
+    ['BackupNamePrefix', ''],      // used when BackupNameMode=custom
     ['SocialWhatsApp', '7094464175'],
     ['SocialInstagram', 'https://www.instagram.com/lakshmi.grinders/'],
     ['SocialFacebook', 'https://www.facebook.com/p/kovai-Lakshmi-Grinders-100088313569360/'],
@@ -224,7 +227,7 @@ function defaultShopSettings_() {
 }
 // Keys added after a shop's database was first set up get their default
 // filled in automatically (never overwriting anything already saved).
-const LATE_SETTING_KEYS_ = ['AppTitle', 'LetterheadLogoURL', 'ShowHSNOnBill', 'ShowAmountInWords', 'ShowTerms', 'TermsText', 'BackupSchedule', 'BackupHour', 'BackupRetention'];
+const LATE_SETTING_KEYS_ = ['AppTitle', 'LetterheadLogoURL', 'ShowHSNOnBill', 'ShowAmountInWords', 'ShowTerms', 'TermsText', 'BackupSchedule', 'BackupHour', 'BackupRetention', 'BackupFolderName', 'BackupNameMode', 'BackupNamePrefix'];
 
 // ---------------------------------------------------------------------------
 // 0d. SCHEMA CHECK - cheap no-op once caught up. Never destructive: it only
@@ -1231,7 +1234,19 @@ function apiGetSettingsFull_() {
     })(),
     BackupLastAt: PropertiesService.getScriptProperties().getProperty('BACKUP_LAST_AT') || '',
     BackupLastName: PropertiesService.getScriptProperties().getProperty('BACKUP_LAST_NAME') || '',
-    BackupFolderName: 'KLG Billing Backups - ' + BRANCH.CODE,
+    BackupFolderName: (function () {
+      const custom = String(s.BackupFolderName || '').trim();
+      return custom || ('KLG Billing Backups - ' + BRANCH.CODE);
+    })(),
+    BackupFolderNameRaw: String(s.BackupFolderName || '').trim(), // blank means default
+    BackupNameMode: (String(s.BackupNameMode || 'sheet').toLowerCase() === 'custom') ? 'custom' : 'sheet',
+    BackupNamePrefix: String(s.BackupNamePrefix || '').trim(),
+    BackupSourceSpreadsheetName: (function () {
+      try { return ss_().getName(); } catch (e) { return ''; }
+    })(),
+    BackupSourceSpreadsheetId: (function () {
+      try { return ss_().getId(); } catch (e) { return ''; }
+    })(),
     SocialWhatsApp: s.SocialWhatsApp || '',
     SocialInstagram: s.SocialInstagram || '',
     SocialFacebook: s.SocialFacebook || '',
@@ -1287,6 +1302,22 @@ function apiUpdateSettings(p) {
     BackupRetention: function (v) {
       return vOneOf_(String(v), 'Backup retention', ['0', '1', '7', '30']);
     },
+    BackupFolderName: function (v) {
+      const t = vLine_(v);
+      if (!t) return vRes_(''); // blank = use default folder name
+      if (t.length > 80) return vRes_(t, 'Backup folder name must be at most 80 characters.');
+      if (/[\\/]/.test(t)) return vRes_(t, 'Backup folder name cannot contain / or \\.');
+      return vRes_(t);
+    },
+    BackupNameMode: function (v) {
+      return vOneOf_(String(v || '').toLowerCase(), 'Backup file name mode', ['sheet', 'custom']);
+    },
+    BackupNamePrefix: function (v) {
+      const t = vLine_(v);
+      if (t.length > 60) return vRes_(t, 'Backup file name prefix must be at most 60 characters.');
+      if (/[\\/]/.test(t)) return vRes_(t, 'Backup file name prefix cannot contain / or \\.');
+      return vRes_(t);
+    },
     SocialWhatsApp: function (v) { return vMobile_(v, 'WhatsApp Number', false); },
     SocialInstagram: function (v) { return vUrl_(v, 'Instagram URL'); },
     SocialFacebook: function (v) { return vUrl_(v, 'Facebook URL'); },
@@ -1330,7 +1361,8 @@ function apiUpdateSettings(p) {
   setSettings_(toWrite);
   // Backup tab save always re-arms the timer (even if values did not change),
   // so the live deployment matches what the admin sees on screen.
-  if (p.BackupSchedule !== undefined || p.BackupHour !== undefined || p.BackupRetention !== undefined) {
+  if (p.BackupSchedule !== undefined || p.BackupHour !== undefined || p.BackupRetention !== undefined ||
+      p.BackupFolderName !== undefined || p.BackupNameMode !== undefined || p.BackupNamePrefix !== undefined) {
     try { reinstallBackupTriggers_(); } catch (e) { Logger.log('Backup trigger refresh: ' + e); }
   }
   return { ok: true };
@@ -4437,7 +4469,11 @@ function keepWarm() {
 }
 
 function backupFolderName_() {
-  return 'KLG Billing Backups - ' + BRANCH.CODE;
+  const s = getSettingsMap_();
+  const custom = String(s.BackupFolderName || '').trim();
+  // Admin can set any folder name. Blank = safe default including branch code,
+  // so Coimbatore / other branches do not write into each other's folders.
+  return custom || ('KLG Billing Backups - ' + BRANCH.CODE);
 }
 
 function getOrCreateBackupFolder_() {
@@ -4454,13 +4490,26 @@ function backupRetentionCount_() {
   return 1; // replace previous
 }
 
-// Core backup: copy sheet into the backup folder, then apply retention.
-// Returns { ok, name, folder, kept, trashed } or throws.
+function backupFileBaseName_(ssRef) {
+  const s = getSettingsMap_();
+  const mode = String(s.BackupNameMode || 'sheet').toLowerCase();
+  if (mode === 'custom') {
+    const prefix = String(s.BackupNamePrefix || '').trim();
+    if (prefix) return prefix;
+  }
+  // Default and fallback: always the live spreadsheet's own title.
+  // New / renamed sheets are picked up automatically - no code change needed.
+  return ssRef.getName() || ('KLG-' + BRANCH.CODE);
+}
+
+// Core backup: copy the ACTIVE spreadsheet (the one this script is attached to
+// / currently writing to) into the configured Drive folder, then apply retention.
+// Returns { ok, name, folder, sourceName, sourceId, kept, trashed } or throws.
 function performSheetBackup_() {
   const ssRef = ss_();
   const folder = getOrCreateBackupFolder_();
   const stamp = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd_HH-mm');
-  const backupName = ssRef.getName() + ' - Backup ' + stamp;
+  const backupName = backupFileBaseName_(ssRef) + ' - Backup ' + stamp;
   const newFile = DriveApp.getFileById(ssRef.getId()).makeCopy(backupName, folder);
 
   const keep = backupRetentionCount_();
@@ -4488,6 +4537,8 @@ function performSheetBackup_() {
     ok: true,
     name: backupName,
     folder: backupFolderName_(),
+    sourceName: ssRef.getName(),
+    sourceId: ssRef.getId(),
     kept: keep === 0 ? files.length : Math.min(files.length, keep),
     trashed: trashed,
     retention: keep
@@ -4547,12 +4598,19 @@ function apiGetBackupStatus(p) {
   const sched = String(s.BackupSchedule || 'daily').toLowerCase();
   const hour = Math.max(0, Math.min(23, parseInt(s.BackupHour, 10) || 2));
   const ret = backupRetentionCount_();
+  let sourceName = '', sourceId = '';
+  try { sourceName = ss_().getName(); sourceId = ss_().getId(); } catch (e) { /* ignore */ }
+  const nameMode = String(s.BackupNameMode || 'sheet').toLowerCase() === 'custom' ? 'custom' : 'sheet';
   return {
     ok: true,
     schedule: ['off', 'daily', 'weekly', 'monthly'].indexOf(sched) >= 0 ? sched : 'daily',
     hour: hour,
     retention: ret,
     folder: backupFolderName_(),
+    nameMode: nameMode,
+    namePrefix: String(s.BackupNamePrefix || '').trim(),
+    sourceName: sourceName,
+    sourceId: sourceId,
     lastAt: props.getProperty('BACKUP_LAST_AT') || '',
     lastName: props.getProperty('BACKUP_LAST_NAME') || '',
     triggersArmed: ScriptApp.getProjectTriggers().some(function (t) {
@@ -4568,11 +4626,13 @@ function apiRunBackupNow(p) {
     const r = performSheetBackup_();
     return {
       ok: true,
-      message: 'Backup saved as "' + r.name + '" in Drive folder "' + r.folder + '".' +
+      message: 'Backed up spreadsheet "' + (r.sourceName || '') + '" as "' + r.name +
+        '" in Drive folder "' + r.folder + '".' +
         (r.retention === 1 ? ' Previous backup replaced.' :
           (r.retention === 0 ? ' All backups kept.' : (' Kept last ' + r.retention + ' backups.'))),
       name: r.name,
       folder: r.folder,
+      sourceName: r.sourceName || '',
       kept: r.kept,
       trashed: r.trashed
     };
