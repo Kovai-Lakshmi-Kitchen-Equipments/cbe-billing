@@ -11,7 +11,7 @@
  *  - The "KLG Billing" menu inside the Google Sheet does the one-time jobs:
  *      1. Set up database (first time only)
  *      2. Set / change Super Admin login
- *      3. Turn on speed-up & monthly backup
+ *      3. Turn on speed-up & backup timer
  *    Full click-by-click steps: SETUP_GUIDE.md
  *
  *  SECURITY - nothing secret is written in this file.
@@ -73,7 +73,7 @@ const SHEET = {
 // DEPLOYMENT actually picked up your latest code (saving the file alone does
 // NOT update the live /exec URL - Deploy > Manage deployments > pencil >
 // Version: New version > Deploy).
-const BACKEND_BUILD = 'KLG-2026-12-04-01';
+const BACKEND_BUILD = 'KLG-2026-12-22-02';
 
 const SCHEMA_VERSION = 2;
 
@@ -210,6 +210,10 @@ function defaultShopSettings_() {
     ['ShowAmountInWords', 'TRUE'],
     ['ShowTerms', 'FALSE'],
     ['TermsText', 'Goods once sold will not be taken back or exchanged.\nWarranty as per the manufacturer\'s terms; physical damage is not covered.\nSubject to Coimbatore jurisdiction.'],
+    // Automated Drive backup (Admin Settings -> Backup). Safe defaults.
+    ['BackupSchedule', 'daily'],   // off | daily | weekly | monthly
+    ['BackupHour', '2'],           // 0-23, project timezone (set Asia/Kolkata)
+    ['BackupRetention', '1'],      // 1=replace previous only; 7/30=keep last N; 0=keep all
     ['SocialWhatsApp', '7094464175'],
     ['SocialInstagram', 'https://www.instagram.com/lakshmi.grinders/'],
     ['SocialFacebook', 'https://www.facebook.com/p/kovai-Lakshmi-Grinders-100088313569360/'],
@@ -220,7 +224,7 @@ function defaultShopSettings_() {
 }
 // Keys added after a shop's database was first set up get their default
 // filled in automatically (never overwriting anything already saved).
-const LATE_SETTING_KEYS_ = ['AppTitle', 'LetterheadLogoURL', 'ShowHSNOnBill', 'ShowAmountInWords', 'ShowTerms', 'TermsText'];
+const LATE_SETTING_KEYS_ = ['AppTitle', 'LetterheadLogoURL', 'ShowHSNOnBill', 'ShowAmountInWords', 'ShowTerms', 'TermsText', 'BackupSchedule', 'BackupHour', 'BackupRetention'];
 
 // ---------------------------------------------------------------------------
 // 0d. SCHEMA CHECK - cheap no-op once caught up. Never destructive: it only
@@ -359,6 +363,8 @@ function doPost(e) {
       case 'deleteBiller':   result = apiDeleteBiller(p); break;
       case 'setProductStock': result = apiSetProductStock(p); break;
       case 'updateSettings': result = apiUpdateSettings(p); break;
+      case 'runBackupNow':   result = apiRunBackupNow(p); break;
+      case 'getBackupStatus': result = apiGetBackupStatus(p); break;
       case 'emailBillPdf':   result = apiEmailBillPdf(p); break;
       case 'autoExpandDatabase': result = apiAutoExpandDatabase(p); break;
       case 'getDataDiagnostics': result = apiGetDataDiagnostics(p); break;
@@ -1212,6 +1218,20 @@ function apiGetSettingsFull_() {
     ShowAmountInWords: flag('ShowAmountInWords'),
     ShowTerms: flagOff('ShowTerms'),
     TermsText: s.TermsText || '',
+    BackupSchedule: (function () {
+      const v = String(s.BackupSchedule || 'daily').toLowerCase();
+      return ['off', 'daily', 'weekly', 'monthly'].indexOf(v) >= 0 ? v : 'daily';
+    })(),
+    BackupHour: Math.max(0, Math.min(23, parseInt(s.BackupHour, 10) || 2)),
+    BackupRetention: (function () {
+      const n = parseInt(s.BackupRetention, 10);
+      if (n === 0) return 0;
+      if (n === 7 || n === 30) return n;
+      return 1;
+    })(),
+    BackupLastAt: PropertiesService.getScriptProperties().getProperty('BACKUP_LAST_AT') || '',
+    BackupLastName: PropertiesService.getScriptProperties().getProperty('BACKUP_LAST_NAME') || '',
+    BackupFolderName: 'KLG Billing Backups - ' + BRANCH.CODE,
     SocialWhatsApp: s.SocialWhatsApp || '',
     SocialInstagram: s.SocialInstagram || '',
     SocialFacebook: s.SocialFacebook || '',
@@ -1257,6 +1277,16 @@ function apiUpdateSettings(p) {
     ShowHSNOnBill: boolField('Show HSN column'),
     ShowAmountInWords: boolField('Show amount in words'),
     ShowTerms: boolField('Show Terms & Conditions'),
+    BackupSchedule: function (v) {
+      return vOneOf_(String(v || '').toLowerCase(), 'Backup schedule', ['off', 'daily', 'weekly', 'monthly']);
+    },
+    BackupHour: function (v) {
+      const n = vInt_(v, 'Backup hour', 0, 23, true);
+      return n.error ? n : vRes_(String(n.value));
+    },
+    BackupRetention: function (v) {
+      return vOneOf_(String(v), 'Backup retention', ['0', '1', '7', '30']);
+    },
     SocialWhatsApp: function (v) { return vMobile_(v, 'WhatsApp Number', false); },
     SocialInstagram: function (v) { return vUrl_(v, 'Instagram URL'); },
     SocialFacebook: function (v) { return vUrl_(v, 'Facebook URL'); },
@@ -1298,6 +1328,11 @@ function apiUpdateSettings(p) {
     }
   }
   setSettings_(toWrite);
+  // Backup tab save always re-arms the timer (even if values did not change),
+  // so the live deployment matches what the admin sees on screen.
+  if (p.BackupSchedule !== undefined || p.BackupHour !== undefined || p.BackupRetention !== undefined) {
+    try { reinstallBackupTriggers_(); } catch (e) { Logger.log('Backup trigger refresh: ' + e); }
+  }
   return { ok: true };
 }
 
@@ -4289,7 +4324,7 @@ function setupDatabase() {
   buildDailyReportSheet_();
 
   uiAlert_('Database ready!\n\nAll tabs and default shop details are in place.\n\n' +
-    (superAdminConfig_() ? 'Next: KLG Billing menu > "3. Turn on speed-up & monthly backup" (if not done yet).'
+    (superAdminConfig_() ? 'Next: KLG Billing menu > "3. Turn on speed-up & backup timer" (if not done yet).'
       : 'Next: KLG Billing menu > "2. Set / change Super Admin login".'));
 }
 
@@ -4305,10 +4340,10 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('KLG Billing')
     .addItem('1. Set up database (first time only)', 'setupDatabase')
     .addItem('2. Set / change Super Admin login', 'openSuperAdminDialog')
-    .addItem('3. Turn on speed-up & monthly backup', 'installAutomations')
+    .addItem('3. Turn on speed-up & backup timer', 'installAutomations')
     .addSeparator()
     .addItem('Refresh app data (after editing this sheet by hand)', 'clearAppCache')
-    .addItem('Make a backup copy now', 'monthlyBackup')
+    .addItem('Make a backup copy now', 'runScheduledBackup')
     .addToUi();
 }
 
@@ -4359,28 +4394,33 @@ function clearAppCache() {
 }
 
 // ---------------------------------------------------------------------------
-// 20. SPEED-UP ("keep warm") + MONTHLY BACKUP
-//     installAutomations() - run once from the KLG Billing menu - creates:
-//       - keepWarm every 10 minutes: wakes the script and refreshes the
-//         cached settings / products / billers / customer list, so the first
-//         screen after a quiet spell loads fast. (Google may still take a
-//         moment now and then - this makes slow starts much rarer.)
-//       - monthlyBackup on the 1st of every month (~2 AM): a full copy of
-//         the spreadsheet into the Drive folder "KLG Billing Backups - CBE";
-//         the newest 12 copies are kept, older ones move to Drive's Trash.
+// 20. SPEED-UP ("keep warm") + CONFIGURABLE DRIVE BACKUP
+//     installAutomations() - run once from the sheet menu - creates keepWarm
+//     and installs the backup timer from Admin Settings (Backup tab).
+//     Super Admin can change schedule / hour / retention on the website;
+//     each save reinstalls the timer. "Backup now" runs immediately.
 // ---------------------------------------------------------------------------
-const BACKUPS_TO_KEEP_ = 12;
 
 function installAutomations() {
+  // Speed-up always on.
   ScriptApp.getProjectTriggers().forEach(function (t) {
     const fn = t.getHandlerFunction();
-    if (fn === 'keepWarm' || fn === 'monthlyBackup') ScriptApp.deleteTrigger(t);
+    if (fn === 'keepWarm' || fn === 'monthlyBackup' || fn === 'dailyBackup' || fn === 'runScheduledBackup') {
+      ScriptApp.deleteTrigger(t);
+    }
   });
   ScriptApp.newTrigger('keepWarm').timeBased().everyMinutes(10).create();
-  ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(2).create();
+  reinstallBackupTriggers_();
   keepWarm();
-  uiAlert_('Done!\n\n- Speed-up runs every 10 minutes.\n- A backup copy is made on the 1st of every month (the last ' + BACKUPS_TO_KEEP_ +
-    ' are kept in the Drive folder "KLG Billing Backups - ' + BRANCH.CODE + '").\n\nYou only need to do this once.');
+  const s = getSettingsMap_();
+  const sched = String(s.BackupSchedule || 'daily').toLowerCase();
+  const hour = Math.max(0, Math.min(23, parseInt(s.BackupHour, 10) || 2));
+  const ret = parseInt(s.BackupRetention, 10);
+  const retLabel = ret === 0 ? 'keep every backup' : (ret === 1 ? 'replace previous (keep 1)' : ('keep last ' + ret));
+  uiAlert_('Done!\n\n- Speed-up runs every 10 minutes.\n- Backup schedule: ' + sched +
+    (sched === 'off' ? '' : (' around ' + hour + ':00')) +
+    '.\n- Retention: ' + retLabel + '.\n- Folder: "KLG Billing Backups - ' + BRANCH.CODE +
+    '".\n\nChange any of this later from Admin Settings → Backup on the website. You only need this menu step once.');
 }
 
 function keepWarm() {
@@ -4396,21 +4436,149 @@ function keepWarm() {
   }
 }
 
-function monthlyBackup() {
-  const ssRef = ss_();
-  const folderName = 'KLG Billing Backups - ' + BRANCH.CODE;
-  const it = DriveApp.getFoldersByName(folderName);
-  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(folderName);
-  const stamp = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
-  DriveApp.getFileById(ssRef.getId()).makeCopy(ssRef.getName() + ' - Backup ' + stamp, folder);
+function backupFolderName_() {
+  return 'KLG Billing Backups - ' + BRANCH.CODE;
+}
 
+function getOrCreateBackupFolder_() {
+  const folderName = backupFolderName_();
+  const it = DriveApp.getFoldersByName(folderName);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(folderName);
+}
+
+function backupRetentionCount_() {
+  const s = getSettingsMap_();
+  const n = parseInt(s.BackupRetention, 10);
+  if (n === 0) return 0; // keep all
+  if (n === 7 || n === 30) return n;
+  return 1; // replace previous
+}
+
+// Core backup: copy sheet into the backup folder, then apply retention.
+// Returns { ok, name, folder, kept, trashed } or throws.
+function performSheetBackup_() {
+  const ssRef = ss_();
+  const folder = getOrCreateBackupFolder_();
+  const stamp = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd_HH-mm');
+  const backupName = ssRef.getName() + ' - Backup ' + stamp;
+  const newFile = DriveApp.getFileById(ssRef.getId()).makeCopy(backupName, folder);
+
+  const keep = backupRetentionCount_();
+  let trashed = 0;
   const files = [];
   const fit = folder.getFiles();
   while (fit.hasNext()) files.push(fit.next());
-  files.sort(function (a, b) { return b.getDateCreated().getTime() - a.getDateCreated().getTime(); });
-  files.slice(BACKUPS_TO_KEEP_).forEach(function (f) { f.setTrashed(true); });
-  Logger.log('Backup made in "' + folderName + '" (' + Math.min(files.length, BACKUPS_TO_KEEP_) + ' kept).');
-  try { SpreadsheetApp.getActive().toast('Backup copy saved to Drive folder "' + folderName + '".', 'KLG Billing', 6); } catch (e) { /* run by the timer - no screen */ }
+  // Newest first
+  files.sort(function (a, b) {
+    return b.getDateCreated().getTime() - a.getDateCreated().getTime();
+  });
+  if (keep > 0) {
+    files.forEach(function (f, idx) {
+      if (idx >= keep) {
+        try { f.setTrashed(true); trashed++; } catch (e) { Logger.log('Trash old backup failed: ' + e); }
+      }
+    });
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('BACKUP_LAST_AT', new Date().toISOString());
+  props.setProperty('BACKUP_LAST_NAME', backupName);
+
+  return {
+    ok: true,
+    name: backupName,
+    folder: backupFolderName_(),
+    kept: keep === 0 ? files.length : Math.min(files.length, keep),
+    trashed: trashed,
+    retention: keep
+  };
+}
+
+// Timer entry point (must stay a top-level named function for triggers).
+function runScheduledBackup() {
+  try {
+    const s = getSettingsMap_();
+    if (String(s.BackupSchedule || 'daily').toLowerCase() === 'off') {
+      Logger.log('Scheduled backup skipped: schedule is off.');
+      return;
+    }
+    const r = performSheetBackup_();
+    Logger.log('Scheduled backup OK: ' + r.name + ' (kept ' + r.kept + ', trashed ' + r.trashed + ')');
+  } catch (e) {
+    Logger.log('Scheduled backup failed: ' + e);
+  }
+}
+
+// Aliases so any leftover old triggers still do the right thing.
+function dailyBackup() { runScheduledBackup(); }
+function monthlyBackup() { runScheduledBackup(); }
+
+function reinstallBackupTriggers_() {
+  // Remove every backup-related trigger, then install from current settings.
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    const fn = t.getHandlerFunction();
+    if (fn === 'dailyBackup' || fn === 'monthlyBackup' || fn === 'runScheduledBackup') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  const s = getSettingsMap_();
+  const sched = String(s.BackupSchedule || 'daily').toLowerCase();
+  if (sched === 'off') return;
+  const hour = Math.max(0, Math.min(23, parseInt(s.BackupHour, 10) || 2));
+  // ClockTriggerBuilder chain order matters in Apps Script.
+  if (sched === 'weekly') {
+    ScriptApp.newTrigger('runScheduledBackup').timeBased()
+      .onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(hour).nearMinute(5).create();
+  } else if (sched === 'monthly') {
+    ScriptApp.newTrigger('runScheduledBackup').timeBased()
+      .onMonthDay(1).atHour(hour).nearMinute(5).create();
+  } else {
+    // daily
+    ScriptApp.newTrigger('runScheduledBackup').timeBased()
+      .everyDays(1).atHour(hour).nearMinute(5).create();
+  }
+}
+
+function apiGetBackupStatus(p) {
+  const auth = requireSuperAdmin_(p.superAdminUser, p.superAdminPass);
+  if (!auth.ok) return auth;
+  const s = getSettingsMap_();
+  const props = PropertiesService.getScriptProperties();
+  const sched = String(s.BackupSchedule || 'daily').toLowerCase();
+  const hour = Math.max(0, Math.min(23, parseInt(s.BackupHour, 10) || 2));
+  const ret = backupRetentionCount_();
+  return {
+    ok: true,
+    schedule: ['off', 'daily', 'weekly', 'monthly'].indexOf(sched) >= 0 ? sched : 'daily',
+    hour: hour,
+    retention: ret,
+    folder: backupFolderName_(),
+    lastAt: props.getProperty('BACKUP_LAST_AT') || '',
+    lastName: props.getProperty('BACKUP_LAST_NAME') || '',
+    triggersArmed: ScriptApp.getProjectTriggers().some(function (t) {
+      return t.getHandlerFunction() === 'runScheduledBackup';
+    })
+  };
+}
+
+function apiRunBackupNow(p) {
+  const auth = requireSuperAdmin_(p.superAdminUser, p.superAdminPass);
+  if (!auth.ok) return auth;
+  try {
+    const r = performSheetBackup_();
+    return {
+      ok: true,
+      message: 'Backup saved as "' + r.name + '" in Drive folder "' + r.folder + '".' +
+        (r.retention === 1 ? ' Previous backup replaced.' :
+          (r.retention === 0 ? ' All backups kept.' : (' Kept last ' + r.retention + ' backups.'))),
+      name: r.name,
+      folder: r.folder,
+      kept: r.kept,
+      trashed: r.trashed
+    };
+  } catch (e) {
+    return { ok: false, error: 'Backup failed: ' + String(e) };
+  }
 }
 
 // One-time helper: puts the default theme back from the Apps Script editor

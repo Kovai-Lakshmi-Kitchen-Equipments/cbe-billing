@@ -20,8 +20,8 @@ const CONFIG = {
 // Bump this whenever you redeploy app.js - printed on load so you can
 // confirm in the browser console (F12) that the page is actually running
 // the file you think it's running, not a cached older copy.
-const FRONTEND_BUILD = 'KLG-2026-12-04-01';
-const EXPECTED_BACKEND_BUILD = 'KLG-2026-12-04-01'; // must match BACKEND_BUILD in Code.gs
+const FRONTEND_BUILD = 'KLG-2026-12-22-02';
+const EXPECTED_BACKEND_BUILD = 'KLG-2026-12-22-02'; // must match BACKEND_BUILD in Code.gs
 console.log('KLG billing app.js build', FRONTEND_BUILD);
 
 // Shows a impossible-to-miss banner at the top of the app the moment we can
@@ -781,6 +781,11 @@ function applySettingsToUI() {
   setVal('s_showTerms', s.ShowTerms === true ? 'TRUE' : 'FALSE');
   setVal('s_terms', s.TermsText || '');
   updateTermsCharHint_();
+  // Backup tab
+  setVal('s_backupSchedule', s.BackupSchedule || 'daily');
+  setVal('s_backupHour', String(s.BackupHour != null ? s.BackupHour : 2));
+  setVal('s_backupRetention', String(s.BackupRetention != null ? s.BackupRetention : 1));
+  renderBackupStatusPanel_(s);
 }
 
 // -------------------------------------------------------------------------
@@ -4938,6 +4943,110 @@ function updateTermsCharHint_() {
   hint.style.color = n > max ? 'var(--danger)' : '';
 }
 document.getElementById('s_terms') && document.getElementById('s_terms').addEventListener('input', updateTermsCharHint_);
+
+
+function renderBackupStatusPanel_(s) {
+  const panel = document.getElementById('backupStatusPanel');
+  if (!panel) return;
+  s = s || state.settings || {};
+  const sched = s.BackupSchedule || 'daily';
+  const hour = s.BackupHour != null ? Number(s.BackupHour) : 2;
+  const ret = s.BackupRetention != null ? Number(s.BackupRetention) : 1;
+  const hourLabel = (function () {
+    const h = ((hour % 24) + 24) % 24;
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':00 ' + ampm;
+  })();
+  const schedLabel = ({ off: 'Off', daily: 'Every day', weekly: 'Every week (Sunday)', monthly: 'Every month (1st)' })[sched] || sched;
+  const retLabel = ret === 0 ? 'Keep every backup' : (ret === 1 ? 'Replace previous (keep only latest)' : ('Keep last ' + ret + ' backups'));
+  let last = 'Not yet run from this app';
+  if (s.BackupLastAt) {
+    try {
+      const d = new Date(s.BackupLastAt);
+      last = isNaN(d.getTime()) ? s.BackupLastAt : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
+    } catch (e) { last = s.BackupLastAt; }
+  }
+  const lastName = s.BackupLastName ? escapeHtml(s.BackupLastName) : '—';
+  const folder = escapeHtml(s.BackupFolderName || ('KLG Billing Backups - ' + ((s.BranchCode) || 'CBE')));
+  panel.innerHTML =
+    '<div><b>Schedule:</b> ' + escapeHtml(schedLabel) + (sched === 'off' ? '' : (' at ' + escapeHtml(hourLabel))) + '</div>' +
+    '<div><b>Retention:</b> ' + escapeHtml(retLabel) + '</div>' +
+    '<div><b>Drive folder:</b> ' + folder + '</div>' +
+    '<div><b>Last backup:</b> ' + escapeHtml(last) + '</div>' +
+    '<div><b>Last file:</b> ' + lastName + '</div>';
+}
+
+document.getElementById('saveBackupSettingsBtn') && document.getElementById('saveBackupSettingsBtn').addEventListener('click', async () => {
+  const creds = getSuperAdminCreds();
+  if (!creds.superAdminUser || !creds.superAdminPass) {
+    toast('Enter Super Admin credentials at the top of Admin Settings first.', 'error');
+    return;
+  }
+  const status = document.getElementById('backupStatus');
+  const btn = document.getElementById('saveBackupSettingsBtn');
+  const payload = Object.assign({}, creds, {
+    BackupSchedule: (document.getElementById('s_backupSchedule') || {}).value || 'daily',
+    BackupHour: (document.getElementById('s_backupHour') || {}).value || '2',
+    BackupRetention: (document.getElementById('s_backupRetention') || {}).value || '1'
+  });
+  btn.disabled = true;
+  if (status) status.textContent = 'Saving backup settings...';
+  try {
+    const r = await apiPost('updateSettings', payload);
+    if (!r.ok) {
+      toast(r.error || 'Could not save backup settings.', 'error');
+      if (status) status.textContent = r.error || 'Failed.';
+      return;
+    }
+    state.settings = Object.assign({}, state.settings, {
+      BackupSchedule: payload.BackupSchedule,
+      BackupHour: Number(payload.BackupHour),
+      BackupRetention: Number(payload.BackupRetention)
+    });
+    renderBackupStatusPanel_(state.settings);
+    toast('Backup settings saved. Timer updated.', 'success');
+    if (status) status.textContent = 'Saved. The automatic backup timer now follows these settings.';
+  } catch (e) {
+    toast(String(e), 'error');
+    if (status) status.textContent = String(e);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('runBackupNowBtn') && document.getElementById('runBackupNowBtn').addEventListener('click', async () => {
+  const creds = getSuperAdminCreds();
+  if (!creds.superAdminUser || !creds.superAdminPass) {
+    toast('Enter Super Admin credentials at the top of Admin Settings first.', 'error');
+    return;
+  }
+  const status = document.getElementById('backupStatus');
+  const btn = document.getElementById('runBackupNowBtn');
+  btn.disabled = true;
+  if (status) status.textContent = 'Creating backup in Google Drive...';
+  try {
+    const r = await apiPost('runBackupNow', creds);
+    if (!r.ok) {
+      toast(r.error || 'Backup failed.', 'error');
+      if (status) status.textContent = r.error || 'Failed.';
+      return;
+    }
+    state.settings = Object.assign({}, state.settings, {
+      BackupLastAt: new Date().toISOString(),
+      BackupLastName: r.name || state.settings.BackupLastName
+    });
+    renderBackupStatusPanel_(state.settings);
+    toast(r.message || 'Backup completed.', 'success');
+    if (status) status.textContent = r.message || 'Backup completed.';
+  } catch (e) {
+    toast(String(e), 'error');
+    if (status) status.textContent = String(e);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 
 document.getElementById('saveInvoiceSettingsBtn').addEventListener('click', async () => {
   const creds = getSuperAdminCreds();

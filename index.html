@@ -842,6 +842,7 @@
         <button class="admin-tab" data-tab="invoice">Invoice / Tax</button>
         <button class="admin-tab" data-tab="products">Products</button>
         <button class="admin-tab" data-tab="theme">Theme</button>
+        <button class="admin-tab" data-tab="backup">Backup</button>
         <button class="admin-tab" data-tab="account">My Login</button>
       </div>
 
@@ -1128,6 +1129,81 @@
         </div>
 
         <!-- THEME TAB (Super Admin only - colors used across the entire app) -->
+
+        <!-- BACKUP TAB -->
+        <div id="tab-backup" class="admin-pane">
+          <p class="field-hint" style="margin-bottom:14px;">
+            Automatic full copy of this billing spreadsheet into a Google Drive folder.
+            Only Super Admin can change these options or run a backup. First time: also open the Google Sheet menu
+            <b>KLG Billing → 3. Turn on speed-up &amp; backup timer</b> once so the timer is allowed to run.
+          </p>
+
+          <h4 class="admin-sub">Schedule</h4>
+          <div class="form-grid" style="margin-bottom:18px;">
+            <div class="field">
+              <label>How often</label>
+              <select id="s_backupSchedule">
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week (Sunday)</option>
+                <option value="monthly">Every month (1st)</option>
+                <option value="off">Off — no automatic backup</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Preferred time</label>
+              <select id="s_backupHour">
+                <option value="0">12:00 AM (midnight)</option>
+                <option value="1">1:00 AM</option>
+                <option value="2" selected>2:00 AM</option>
+                <option value="3">3:00 AM</option>
+                <option value="4">4:00 AM</option>
+                <option value="5">5:00 AM</option>
+                <option value="6">6:00 AM</option>
+                <option value="7">7:00 AM</option>
+                <option value="8">8:00 AM</option>
+                <option value="9">9:00 AM</option>
+                <option value="10">10:00 AM</option>
+                <option value="11">11:00 AM</option>
+                <option value="12">12:00 PM (noon)</option>
+                <option value="13">1:00 PM</option>
+                <option value="14">2:00 PM</option>
+                <option value="15">3:00 PM</option>
+                <option value="16">4:00 PM</option>
+                <option value="17">5:00 PM</option>
+                <option value="18">6:00 PM</option>
+                <option value="19">7:00 PM</option>
+                <option value="20">8:00 PM</option>
+                <option value="21">9:00 PM</option>
+                <option value="22">10:00 PM</option>
+                <option value="23">11:00 PM</option>
+              </select>
+              <div class="field-hint">Uses the Apps Script project timezone (set to Asia/Kolkata for IST).</div>
+            </div>
+            <div class="field span-2">
+              <label>When a new backup is made</label>
+              <select id="s_backupRetention">
+                <option value="1">Replace previous — keep only the latest backup</option>
+                <option value="7">Keep the last 7 backups</option>
+                <option value="30">Keep the last 30 backups</option>
+                <option value="0">Keep every backup (no automatic cleanup)</option>
+              </select>
+              <div class="field-hint">Older copies beyond the limit are moved to Google Drive Trash (recoverable for ~30 days).</div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+            <button type="button" id="saveBackupSettingsBtn" class="btn btn-primary">Save Backup Settings</button>
+            <button type="button" id="runBackupNowBtn" class="btn btn-outline">&#128190; Backup now</button>
+          </div>
+          <div id="backupStatus" class="biller-status"></div>
+          <div class="panel" style="margin-top:8px;">
+            <h4 style="margin:0 0 8px;font-size:13px;">Status</h4>
+            <div id="backupStatusPanel" class="field-hint" style="line-height:1.7;">
+              Load Admin Settings to see the last backup and folder name.
+            </div>
+          </div>
+        </div>
+
         <div id="tab-theme" class="admin-pane">
           <p class="field-hint" style="margin-bottom:20px;">
             Change the colors used everywhere in this app - the login screen, sidebar, buttons, page headings,
